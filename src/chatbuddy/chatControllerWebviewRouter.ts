@@ -8,6 +8,7 @@ import * as vscode from 'vscode';
 
 import { formatString, getStrings } from './i18n';
 import { AssistantProfile, AssistantTemplate, ChatSessionSummary, RuntimeLocale, SessionTempParams, WebviewInboundMessage } from './types';
+import type { ModalResult } from './modalTypes';
 
 export type ChatControllerPanelMessageContext = {
   panel: vscode.WebviewPanel;
@@ -73,6 +74,7 @@ export type ChatControllerWebviewRouterArgs = {
   ) => Promise<void>;
   stopGeneration: (reason?: 'manual' | 'timeout') => void;
   confirmDangerousAction: (message: string, actionLabel: string) => Promise<boolean>;
+  handleModalResult: (id: string, result: ModalResult) => void;
 };
 
 export async function routeChatControllerWebviewMessage(args: ChatControllerWebviewRouterArgs): Promise<void> {
@@ -104,7 +106,8 @@ export async function routeChatControllerWebviewMessage(args: ChatControllerWebv
     listMcpPrompts,
     insertMcpResource,
     insertMcpPrompt,
-    stopGeneration
+    stopGeneration,
+    handleModalResult
   } = args;
 
   if (
@@ -161,6 +164,11 @@ export async function routeChatControllerWebviewMessage(args: ChatControllerWebv
     }
     case 'deleteSession': {
       await handleDeleteSession(message, args);
+      return;
+    }
+    case 'invokeCommand': {
+      // 转发执行 VS Code 命令
+      void vscode.commands.executeCommand(message.command, ...(message.args ?? []));
       return;
     }
     case 'setSessionTempModel': {
@@ -277,6 +285,10 @@ export async function routeChatControllerWebviewMessage(args: ChatControllerWebv
     case 'renameTemplate': {
       repository.renameTemplate(message.templateId, message.name);
       postState(undefined, context);
+      return;
+    }
+    case 'modalResult': {
+      handleModalResult(message.id, message.result);
       return;
     }
     default: {

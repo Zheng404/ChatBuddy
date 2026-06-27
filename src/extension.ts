@@ -14,6 +14,7 @@ import { createPanelControllers } from './extension/panelControllers';
 import { createSidebarViewProviders } from './extension/sidebarViewProviders';
 import { registerCommands } from './extension/commands';
 import { getBackupIntervalMs, runScheduledBackup } from './chatbuddy/localBackup';
+import { vscodeAdapter } from './extension/vscodeAdapter';
 
 // Module-level references for async cleanup in deactivate()
 let _mcpRuntime: McpRuntime | undefined;
@@ -54,7 +55,16 @@ export async function activate(context: vscode.ExtensionContext) {
     }
   });
 
-  const repository = new ChatStateRepository(context);
+  // 设置扩展上下文
+  vscodeAdapter.setExtensionContext(context);
+
+  const repository = new ChatStateRepository(
+    {
+      globalStorageUri: context.globalStorageUri,
+      globalState: context.globalState
+    },
+    vscodeAdapter
+  );
   try {
     await repository.initialize();
   } catch (e) {
@@ -67,7 +77,10 @@ export async function activate(context: vscode.ExtensionContext) {
   }
   const providerClient = new OpenAICompatibleClient();
   const mcpRuntime = new McpRuntime();
-  const chatController = new ChatController(repository, providerClient, mcpRuntime, context.extensionUri);
+  const chatController = new ChatController(repository, providerClient, mcpRuntime, context.extensionUri, vscodeAdapter);
+
+  // 初始化 Modal 服务
+  vscodeAdapter.setModalPostMessage(chatController.getModalPostMessage());
 
   // Store references for async cleanup in deactivate()
   _mcpRuntime = mcpRuntime;
@@ -79,31 +92,24 @@ export async function activate(context: vscode.ExtensionContext) {
     safeSetContext('chatbuddy.locale', getRuntimeLocale());
   };
 
-  // 侧边栏 Webview View 集合（settings 阶段 1；assistants/recycleBin 阶段 2；sessions 阶段 3）
+  // 初始化回收站模式上下文（默认为 false）
+  void vscode.commands.executeCommand('setContext', 'chatbuddy.isRecycleBinMode', false);
+
+  // 侧边栏 Webview View（仅助手视图，支持运行时 main/recycle 模式切换）
   const sidebarViewProviders = createSidebarViewProviders(context, {
-    settings: { getLocale: getRuntimeLocale, getStrings: getRuntimeStrings },
-    assistants: { repository, getLocale: getRuntimeLocale, getStrings: getRuntimeStrings },
-    sessions: { repository, getLocale: getRuntimeLocale, getStrings: getRuntimeStrings }
+    assistants: { repository, getLocale: getRuntimeLocale, getStrings: getRuntimeStrings, vscodeAdapter }
   });
-  const { settingsViewProvider, assistantsViewProvider, recycleBinViewProvider, sessionsViewProvider } = sidebarViewProviders;
+  const { assistantsViewProvider } = sidebarViewProviders;
 
   const panelControllers: Partial<PanelControllers> = {};
 
   const refreshAll = () => {
     updateLocaleContext();
-    // 推送最新状态到各侧边栏 Webview
-    settingsViewProvider.postState(settingsViewProvider.buildState());
+    // 推送最新状态到侧边栏 Webview
     assistantsViewProvider.postState(assistantsViewProvider.buildState());
-    recycleBinViewProvider.postState(recycleBinViewProvider.buildState());
-    sessionsViewProvider.postState(sessionsViewProvider.buildState());
     panelControllers.settingsCenterPanelController?.refresh();
     panelControllers.assistantEditorPanelController?.refresh();
   };
-
-  chatController.setActivePanelChangeCallback(() => {
-    // 活动面板变化时刷新 sessions webview（与原 sessionsTreeProvider.refresh 等价）
-    sessionsViewProvider.postState(sessionsViewProvider.buildState());
-  });
 
   const applySettingsAndRefresh = (settings: ChatBuddySettings) => {
     repository.updateSettings(settings);
@@ -119,6 +125,7 @@ export async function activate(context: vscode.ExtensionContext) {
     repository,
     chatController,
     sidebarViewProviders,
+    vscodeServices: vscodeAdapter,
     refreshAll,
     getRuntimeStrings
   });
@@ -127,6 +134,7 @@ export async function activate(context: vscode.ExtensionContext) {
     repository,
     providerClient,
     mcpRuntime,
+    vscodeServices: vscodeAdapter,
     chatController,
     sidebarViewProviders,
     applySettingsAndRefresh,
@@ -149,6 +157,7 @@ export async function activate(context: vscode.ExtensionContext) {
     settingsCenterPanelController,
     assistantEditorPanelController,
     sidebarViewProviders,
+    vscodeServices: vscodeAdapter,
     refreshAll,
     getRuntimeLocale,
     getRuntimeStrings

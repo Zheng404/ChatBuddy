@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import type { ExtensionContext } from 'vscode';
 
 import {
   BACKUP_ARCHIVE_MANIFEST_PATH,
@@ -13,6 +12,7 @@ import {
   readZipArchiveEntries
 } from '../../../chatbuddy/backupArchive';
 import { ChatStateRepository } from '../../../chatbuddy/stateRepository';
+import type { VscodeServices } from '../../../chatbuddy/vscodeServices';
 
 type ZipTestEntry = {
   path: string;
@@ -37,12 +37,25 @@ const CRC32_TABLE = (() => {
   return table;
 })();
 
+function makeVscodeServices(): VscodeServices {
+  return {
+    env: { language: 'en' },
+    window: {
+      showWarningMessage: () => Promise.resolve(undefined)
+    }
+  } as any;
+}
+
 async function createRepository(): Promise<{ repository: ChatStateRepository; cleanup: () => Promise<void> }> {
   const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'chatbuddy-backup-archive-test-'));
   const repository = new ChatStateRepository({
     globalStorageUri: {
-      fsPath: tmpDir,
+      scheme: 'file',
+      authority: '',
       path: tmpDir,
+      query: '',
+      fragment: '',
+      fsPath: tmpDir,
       toString: () => tmpDir
     },
     globalState: {
@@ -50,7 +63,7 @@ async function createRepository(): Promise<{ repository: ChatStateRepository; cl
       update: () => Promise.resolve(),
       keys: () => []
     }
-  } as unknown as ExtensionContext);
+  }, makeVscodeServices());
   await repository.initialize();
   return {
     repository,

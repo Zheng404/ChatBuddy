@@ -12,6 +12,7 @@ import { ChatStateRepository } from '../chatbuddy/stateRepository';
 import { warn } from '../chatbuddy/utils';
 import { DataActionResult, ActivationSidebarViewProviders } from './activationTypes';
 import { buildBackupFileName } from './shared';
+import type { VscodeServices } from '../chatbuddy/vscodeServices';
 
 /**
  * 清空 assistants / recycleBin 两个侧边栏 Webview View 的搜索状态。
@@ -23,13 +24,13 @@ export function clearAssistantSearchFilters(
   sidebarViewProviders: ActivationSidebarViewProviders
 ): void {
   sidebarViewProviders.assistantsViewProvider.clearSearch();
-  sidebarViewProviders.recycleBinViewProvider.clearSearch();
 }
 
 export function createDataActionHandlers(args: {
   repository: ChatStateRepository;
   chatController: ChatController;
   sidebarViewProviders: ActivationSidebarViewProviders;
+  vscodeServices: VscodeServices;
   refreshAll: () => void;
   getRuntimeStrings: () => Record<string, string>;
 }): {
@@ -43,6 +44,7 @@ export function createDataActionHandlers(args: {
     repository,
     chatController,
     sidebarViewProviders,
+    vscodeServices,
     refreshAll,
     getRuntimeStrings
   } = args;
@@ -76,21 +78,27 @@ export function createDataActionHandlers(args: {
       const strings = getRuntimeStrings();
       // 前端 webview 已确认时跳过 VS Code 原生对话框（A 类：webview 内触发）
       if (!skipConfirm) {
-        const firstConfirm = await vscode.window.showWarningMessage(
+        const firstConfirm = await vscodeServices.modal.showWarningConfirm(
           strings.confirmResetData,
-          { modal: true },
-          strings.resetAction
+          {
+            title: strings.resetAction,
+            confirmLabel: strings.resetAction,
+            cancelLabel: strings.cancelAction
+          }
         );
-        if (firstConfirm !== strings.resetAction) {
+        if (firstConfirm !== 'confirm') {
           return false;
         }
 
-        const secondConfirm = await vscode.window.showWarningMessage(
+        const secondConfirm = await vscodeServices.modal.showWarningConfirm(
           strings.confirmResetDataSecond ?? strings.confirmResetData,
-          { modal: true },
-          strings.resetAction
+          {
+            title: strings.resetAction,
+            confirmLabel: strings.resetAction,
+            cancelLabel: strings.cancelAction
+          }
         );
-        if (secondConfirm !== strings.resetAction) {
+        if (secondConfirm !== 'confirm') {
           return false;
         }
       }
@@ -143,12 +151,15 @@ export function createDataActionHandlers(args: {
       }
       // 前端 webview 已确认时跳过 VS Code 原生对话框（A 类：webview 内触发）
       if (!skipConfirm) {
-        const confirmed = await vscode.window.showWarningMessage(
+        const confirmed = await vscodeServices.modal.showWarningConfirm(
           strings.confirmImportData,
-          { modal: true },
-          strings.importDataAction
+          {
+            title: strings.importDataAction,
+            confirmLabel: strings.importDataAction,
+            cancelLabel: strings.cancelAction
+          }
         );
-        if (confirmed !== strings.importDataAction) {
+        if (confirmed !== 'confirm') {
           return undefined;
         }
       }
@@ -202,12 +213,15 @@ export function createDataActionHandlers(args: {
       }
       // 前端 webview 已确认时跳过 VS Code 原生对话框（A 类：webview 内触发）
       if (!skipConfirm) {
-        const confirmed = await vscode.window.showWarningMessage(
+        const confirmed = await vscodeServices.modal.showWarningConfirm(
           strings.confirmImportLegacyData,
-          { modal: true },
-          strings.importLegacyDataAction
+          {
+            title: strings.importLegacyDataAction,
+            confirmLabel: strings.importLegacyDataAction,
+            cancelLabel: strings.cancelAction
+          }
         );
-        if (confirmed !== strings.importLegacyDataAction) {
+        if (confirmed !== 'confirm') {
           return undefined;
         }
       }

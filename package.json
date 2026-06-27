@@ -31,26 +31,8 @@
       "chatbuddy": [
         {
           "id": "chatbuddy.assistantsView",
-          "name": "%chatbuddy.assistantsView.name%",
+          "name": "%chatbuddy.containerTitle%",
           "icon": "$(person)",
-          "type": "webview"
-        },
-        {
-          "id": "chatbuddy.sessionsView",
-          "name": "%chatbuddy.sessionsView.name%",
-          "icon": "$(comment-discussion)",
-          "type": "webview"
-        },
-        {
-          "id": "chatbuddy.recycleBinView",
-          "name": "%chatbuddy.recycleBinView.name%",
-          "icon": "$(trash)",
-          "type": "webview"
-        },
-        {
-          "id": "chatbuddy.settingsView",
-          "name": "%chatbuddy.settingsView.name%",
-          "icon": "$(settings-gear)",
           "type": "webview"
         }
       ]
@@ -60,36 +42,6 @@
         "command": "chatbuddy.openSettings",
         "title": "%chatbuddy.command.openSettings%",
         "icon": "$(settings-gear)"
-      },
-      {
-        "command": "chatbuddy.openModelConfig",
-        "title": "%chatbuddy.command.openModelConfig%",
-        "icon": "$(hubot)"
-      },
-      {
-        "command": "chatbuddy.openDefaultModels",
-        "title": "%chatbuddy.command.openDefaultModels%",
-        "icon": "$(symbol-constant)"
-      },
-      {
-        "command": "chatbuddy.openMcp",
-        "title": "%chatbuddy.command.openMcp%",
-        "icon": "$(plug)"
-      },
-      {
-        "command": "chatbuddy.openDataManagement",
-        "title": "%chatbuddy.command.openDataManagement%",
-        "icon": "$(database)"
-      },
-      {
-        "command": "chatbuddy.openTemplates",
-        "title": "%chatbuddy.command.openTemplates%",
-        "icon": "$(layout)"
-      },
-      {
-        "command": "chatbuddy.openAbout",
-        "title": "%chatbuddy.command.openAbout%",
-        "icon": "$(info)"
       },
       {
         "command": "chatbuddy.openAssistantChat",
@@ -141,8 +93,19 @@
         "title": "%chatbuddy.command.editAssistant%"
       },
       {
-        "command": "chatbuddy.softDeleteAssistant",
-        "title": "%chatbuddy.command.softDeleteAssistant%"
+        "command": "chatbuddy.collapseAllAssistants",
+        "title": "%chatbuddy.command.collapseAllAssistants%",
+        "icon": "$(collapse-all)"
+      },
+      {
+        "command": "chatbuddy.expandAllAssistants",
+        "title": "%chatbuddy.command.expandAllAssistants%",
+        "icon": "$(expand-all)"
+      },
+      {
+        "command": "chatbuddy.toggleRecycleBin",
+        "title": "%chatbuddy.command.toggleRecycleBin%",
+        "icon": "$(trash)"
       },
       {
         "command": "chatbuddy.restoreAssistant",
@@ -217,16 +180,6 @@
         "icon": "$(new-folder)"
       },
       {
-        "command": "chatbuddy.searchAssistants.uiEn",
-        "title": "Search Assistants",
-        "icon": "$(search)"
-      },
-      {
-        "command": "chatbuddy.searchAssistants.uiZh",
-        "title": "搜索助手",
-        "icon": "$(search)"
-      },
-      {
         "command": "chatbuddy.collapseAllAssistants.uiEn",
         "title": "Collapse All",
         "icon": "$(collapse-all)"
@@ -237,44 +190,14 @@
         "icon": "$(collapse-all)"
       },
       {
-        "command": "chatbuddy.createSession.uiEn",
-        "title": "New Session",
-        "icon": "$(add)"
+        "command": "chatbuddy.expandAllAssistants.uiEn",
+        "title": "Expand All",
+        "icon": "$(expand-all)"
       },
       {
-        "command": "chatbuddy.createSession.uiZh",
-        "title": "新建会话",
-        "icon": "$(add)"
-      },
-      {
-        "command": "chatbuddy.clearAllSessions.uiEn",
-        "title": "Clear All Sessions",
-        "icon": "$(clear-all)"
-      },
-      {
-        "command": "chatbuddy.clearAllSessions.uiZh",
-        "title": "清空全部会话",
-        "icon": "$(clear-all)"
-      },
-      {
-        "command": "chatbuddy.searchSessions.uiEn",
-        "title": "Search Sessions",
-        "icon": "$(search)"
-      },
-      {
-        "command": "chatbuddy.searchSessions.uiZh",
-        "title": "搜索会话",
-        "icon": "$(search)"
-      },
-      {
-        "command": "chatbuddy.emptyRecycleBin.uiEn",
-        "title": "Empty Recycle Bin",
-        "icon": "$(trash)"
-      },
-      {
-        "command": "chatbuddy.emptyRecycleBin.uiZh",
-        "title": "清空回收站",
-        "icon": "$(trash)"
+        "command": "chatbuddy.expandAllAssistants.uiZh",
+        "title": "全部展开",
+        "icon": "$(expand-all)"
       },
       {
         "command": "chatbuddy.pinAssistant.uiEn",
@@ -381,6 +304,26 @@
         "command": "chatbuddy.askAI.uiZh",
         "title": "问 AI",
         "icon": "$(sparkle)"
+      },
+      {
+        "command": "chatbuddy.toggleRecycleBin.uiEn",
+        "title": "Toggle Recycle Bin",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "chatbuddy.toggleRecycleBin.uiZh",
+        "title": "切换回收站",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "chatbuddy.openSettings.uiEn",
+        "title": "Settings",
+        "icon": "$(settings-gear)"
+      },
+      {
+        "command": "chatbuddy.openSettings.uiZh",
+        "title": "设置",
+        "icon": "$(settings-gear)"
       }
     ],
     "keybindings": [
@@ -407,83 +350,63 @@
       "view/title": [
         {
           "command": "chatbuddy.createAssistant.uiEn",
-          "when": "(view == chatbuddy.assistantsView) && chatbuddy.locale == 'en'",
+          "when": "(view == chatbuddy.assistantsView && !chatbuddy.isRecycleBinMode) && chatbuddy.locale == 'en'",
           "group": "navigation@1"
         },
         {
           "command": "chatbuddy.createAssistant.uiZh",
-          "when": "(view == chatbuddy.assistantsView) && chatbuddy.locale == 'zh-CN'",
+          "when": "(view == chatbuddy.assistantsView && !chatbuddy.isRecycleBinMode) && chatbuddy.locale == 'zh-CN'",
           "group": "navigation@1"
         },
         {
           "command": "chatbuddy.createGroup.uiEn",
-          "when": "(view == chatbuddy.assistantsView) && chatbuddy.locale == 'en'",
+          "when": "(view == chatbuddy.assistantsView && !chatbuddy.isRecycleBinMode) && chatbuddy.locale == 'en'",
           "group": "navigation@2"
         },
         {
           "command": "chatbuddy.createGroup.uiZh",
-          "when": "(view == chatbuddy.assistantsView) && chatbuddy.locale == 'zh-CN'",
+          "when": "(view == chatbuddy.assistantsView && !chatbuddy.isRecycleBinMode) && chatbuddy.locale == 'zh-CN'",
           "group": "navigation@2"
-        },
-        {
-          "command": "chatbuddy.searchAssistants.uiEn",
-          "when": "(view == chatbuddy.assistantsView) && chatbuddy.locale == 'en'",
-          "group": "navigation@3"
-        },
-        {
-          "command": "chatbuddy.searchAssistants.uiZh",
-          "when": "(view == chatbuddy.assistantsView) && chatbuddy.locale == 'zh-CN'",
-          "group": "navigation@3"
         },
         {
           "command": "chatbuddy.collapseAllAssistants.uiEn",
           "when": "(view == chatbuddy.assistantsView) && chatbuddy.locale == 'en'",
-          "group": "navigation@4"
+          "group": "navigation@3"
         },
         {
           "command": "chatbuddy.collapseAllAssistants.uiZh",
           "when": "(view == chatbuddy.assistantsView) && chatbuddy.locale == 'zh-CN'",
+          "group": "navigation@3"
+        },
+        {
+          "command": "chatbuddy.expandAllAssistants.uiEn",
+          "when": "(view == chatbuddy.assistantsView) && chatbuddy.locale == 'en'",
+          "group": "navigation@3.1"
+        },
+        {
+          "command": "chatbuddy.expandAllAssistants.uiZh",
+          "when": "(view == chatbuddy.assistantsView) && chatbuddy.locale == 'zh-CN'",
+          "group": "navigation@3.1"
+        },
+        {
+          "command": "chatbuddy.toggleRecycleBin.uiEn",
+          "when": "(view == chatbuddy.assistantsView) && chatbuddy.locale == 'en'",
           "group": "navigation@4"
         },
         {
-          "command": "chatbuddy.createSession.uiEn",
-          "when": "(view == chatbuddy.sessionsView) && chatbuddy.locale == 'en'",
-          "group": "navigation@1"
+          "command": "chatbuddy.toggleRecycleBin.uiZh",
+          "when": "(view == chatbuddy.assistantsView) && chatbuddy.locale == 'zh-CN'",
+          "group": "navigation@4"
         },
         {
-          "command": "chatbuddy.createSession.uiZh",
-          "when": "(view == chatbuddy.sessionsView) && chatbuddy.locale == 'zh-CN'",
-          "group": "navigation@1"
+          "command": "chatbuddy.openSettings.uiEn",
+          "when": "(view == chatbuddy.assistantsView) && chatbuddy.locale == 'en'",
+          "group": "navigation@5"
         },
         {
-          "command": "chatbuddy.clearAllSessions.uiEn",
-          "when": "(view == chatbuddy.sessionsView) && chatbuddy.locale == 'en'",
-          "group": "navigation@2"
-        },
-        {
-          "command": "chatbuddy.clearAllSessions.uiZh",
-          "when": "(view == chatbuddy.sessionsView) && chatbuddy.locale == 'zh-CN'",
-          "group": "navigation@2"
-        },
-        {
-          "command": "chatbuddy.searchSessions.uiEn",
-          "when": "(view == chatbuddy.sessionsView) && chatbuddy.locale == 'en'",
-          "group": "navigation@3"
-        },
-        {
-          "command": "chatbuddy.searchSessions.uiZh",
-          "when": "(view == chatbuddy.sessionsView) && chatbuddy.locale == 'zh-CN'",
-          "group": "navigation@3"
-        },
-        {
-          "command": "chatbuddy.emptyRecycleBin.uiEn",
-          "when": "(view == chatbuddy.recycleBinView) && chatbuddy.locale == 'en'",
-          "group": "navigation@1"
-        },
-        {
-          "command": "chatbuddy.emptyRecycleBin.uiZh",
-          "when": "(view == chatbuddy.recycleBinView) && chatbuddy.locale == 'zh-CN'",
-          "group": "navigation@1"
+          "command": "chatbuddy.openSettings.uiZh",
+          "when": "(view == chatbuddy.assistantsView) && chatbuddy.locale == 'zh-CN'",
+          "group": "navigation@5"
         }
       ],
       "view/item/context": [],
@@ -505,14 +428,6 @@
           "when": "false"
         },
         {
-          "command": "chatbuddy.searchAssistants.uiEn",
-          "when": "false"
-        },
-        {
-          "command": "chatbuddy.searchAssistants.uiZh",
-          "when": "false"
-        },
-        {
           "command": "chatbuddy.collapseAllAssistants.uiEn",
           "when": "false"
         },
@@ -521,35 +436,11 @@
           "when": "false"
         },
         {
-          "command": "chatbuddy.createSession.uiEn",
+          "command": "chatbuddy.expandAllAssistants.uiEn",
           "when": "false"
         },
         {
-          "command": "chatbuddy.createSession.uiZh",
-          "when": "false"
-        },
-        {
-          "command": "chatbuddy.clearAllSessions.uiEn",
-          "when": "false"
-        },
-        {
-          "command": "chatbuddy.clearAllSessions.uiZh",
-          "when": "false"
-        },
-        {
-          "command": "chatbuddy.searchSessions.uiEn",
-          "when": "false"
-        },
-        {
-          "command": "chatbuddy.searchSessions.uiZh",
-          "when": "false"
-        },
-        {
-          "command": "chatbuddy.emptyRecycleBin.uiEn",
-          "when": "false"
-        },
-        {
-          "command": "chatbuddy.emptyRecycleBin.uiZh",
+          "command": "chatbuddy.expandAllAssistants.uiZh",
           "when": "false"
         },
         {
@@ -646,6 +537,22 @@
         },
         {
           "command": "chatbuddy.askAI.uiZh",
+          "when": "false"
+        },
+        {
+          "command": "chatbuddy.toggleRecycleBin.uiEn",
+          "when": "false"
+        },
+        {
+          "command": "chatbuddy.toggleRecycleBin.uiZh",
+          "when": "false"
+        },
+        {
+          "command": "chatbuddy.openSettings.uiEn",
+          "when": "false"
+        },
+        {
+          "command": "chatbuddy.openSettings.uiZh",
           "when": "false"
         }
       ],

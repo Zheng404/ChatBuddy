@@ -11,6 +11,27 @@ export function getChatBodyHtml(): string {
   return `
     <div class="layout">
       <section class="content" id="content">
+        <aside class="session-panel collapsed" id="sessionPanel">
+          <div class="session-panel-resize" id="sessionPanelResize"></div>
+          <div class="session-panel-header">
+            <span class="session-panel-title" id="sessionPanelTitle"></span>
+            <button class="action-btn-icon" id="sessionPanelCloseBtn" type="button">
+              <span class="codicon codicon-close"></span>
+            </button>
+          </div>
+          <div class="session-panel-search">
+            <div class="session-panel-search-box">
+              <input type="text" id="sessionPanelSearchInput" class="search-input" placeholder="" />
+              <button class="session-panel-search-clear" id="sessionPanelSearchClear" type="button" style="display:none"><span class="codicon codicon-close"></span></button>
+            </div>
+          </div>
+          <div class="session-panel-list" id="sessionPanelList"></div>
+          <div class="session-panel-footer">
+            <button class="action-btn-icon" id="sessionPanelNewBtn" type="button" title="">
+              <span class="codicon codicon-add"></span>
+            </button>
+          </div>
+        </aside>
         <section class="stage">
           <div class="messages" id="messages">
             <div class="messages-inner" id="messagesInner"></div>
@@ -30,6 +51,7 @@ export function getChatBodyHtml(): string {
           <div class="composer-box">
             <div class="composer-toolbar" id="composerToolbar">
               <div class="composer-toolbar-left">
+                <button class="action-btn-icon" id="sessionPanelToggleBtn" type="button"><span class="codicon codicon-list-tree"></span></button>
                 <button class="action-btn-icon" id="clearBtn" type="button"><span class="codicon codicon-clear-all"></span></button>
                 <button class="action-btn-icon" id="searchBtn" type="button" title="Search (Ctrl+F)"><span class="codicon codicon-search"></span></button>
                 <button class="action-btn-icon" id="attachFileBtn" type="button" title="Attach file"><span class="codicon codicon-file-add"></span></button>

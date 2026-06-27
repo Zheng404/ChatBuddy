@@ -50,6 +50,7 @@ import {
   insertMcpPrompt,
   type McpOperationDeps
 } from './chatControllerMcpOperations';
+import type { VscodeServices } from './vscodeServices';
 
 export type PanelMessageContext = ToolOrchestratorPanelContext;
 
@@ -87,12 +88,14 @@ export class ChatController {
    * @param providerClient - OpenAI 兼容客户端
    * @param mcpRuntime - MCP 运行时
    * @param extensionUri - 扩展根目录 URI
+   * @param vscodeServices - VS Code 服务
    */
   constructor(
     private readonly repository: ChatStateRepository,
     private readonly providerClient: OpenAICompatibleClient,
     private readonly mcpRuntime: McpRuntime,
-    private readonly extensionUri: vscode.Uri
+    private readonly extensionUri: vscode.Uri,
+    private readonly vscodeServices: VscodeServices
   ) {
     const assistant = this.repository.getSelectedAssistant();
     this.streamingEnabled = assistant?.streaming ?? this.repository.getSettings().streamingDefault;
@@ -486,7 +489,8 @@ export class ChatController {
         insertMcpPrompt: (serverId, name, args, targetContext) =>
           this.insertMcpPrompt(serverId, name, args, targetContext),
         stopGeneration: (reason) => this.stopGeneration(reason),
-        confirmDangerousAction: (confirmMessage, actionLabel) => this.confirmDangerousAction(confirmMessage, actionLabel)
+        confirmDangerousAction: (confirmMessage, actionLabel) => this.confirmDangerousAction(confirmMessage, actionLabel),
+        handleModalResult: (id, result) => this.handleModalResult(id, result)
       });
     } catch (error) {
       if (!this.isBenignError(error)) {
@@ -555,6 +559,27 @@ export class ChatController {
     if (targetPanel) {
       postMessageSafely(targetPanel.webview.postMessage(message));
     }
+  }
+
+  /**
+   * 获取用于 Modal 服务的 postMessage 函数。
+   * 返回一个函数，它将消息发送到当前活动的 WebView 面板。
+   */
+  public getModalPostMessage(): (message: unknown) => void {
+    return (message: unknown) => {
+      const targetPanel = this.panelManager.getActivePanel();
+      if (targetPanel) {
+        postMessageSafely(targetPanel.webview.postMessage(message));
+      }
+    };
+  }
+
+  /**
+   * 检查是否有活动的聊天面板。
+   * 用于 Modal 服务判断是否可以使用 WebView Modal。
+   */
+  public hasActivePanel(): boolean {
+    return this.panelManager.getActivePanel() !== undefined;
   }
 
   private postError(message: string, context?: PanelMessageContext): void {
@@ -741,8 +766,19 @@ export class ChatController {
   }
 
   private async confirmDangerousAction(message: string, actionLabel: string): Promise<boolean> {
-    const confirmed = await vscode.window.showWarningMessage(message, { modal: true }, actionLabel);
-    return confirmed === actionLabel;
+    const confirmed = await this.vscodeServices.modal.showWarningConfirm(message, {
+      title: actionLabel,
+      confirmLabel: actionLabel,
+      cancelLabel: 'Cancel'
+    });
+    return confirmed === 'confirm';
+  }
+
+  private handleModalResult(id: string, result: import('./modalTypes').ModalResult): void {
+    // 将 modalResult 转发给 VscodeAdapter 的 modal 服务
+    if (this.vscodeServices && 'handleModalResult' in this.vscodeServices) {
+      (this.vscodeServices as any).handleModalResult({ type: 'modalResult', id, result });
+    }
   }
 
   private static readonly IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg']);
@@ -900,7 +936,7 @@ export class ChatController {
       return;
     }
     try {
-      const uris = await vscode.window.showOpenDialog({
+      const uris = await this.vscodeServices.window.showOpenDialog({
         canSelectFiles: true,
         canSelectFolders: false,
         canSelectMany: true,
@@ -927,7 +963,7 @@ export class ChatController {
       const maxLines = 500;
       for (const uri of uris) {
         try {
-          const raw = await vscode.workspace.fs.readFile(uri);
+          const raw = await this.vscodeServices.workspace.fs.readFile(uri);
           const name = uri.path.split('/').pop() || uri.path;
           const ext = name.split('.').pop()?.toLowerCase() || '';
 
@@ -994,7 +1030,7 @@ export class ChatController {
       return;
     }
     try {
-      const uris = await vscode.window.showOpenDialog({
+      const uris = await this.vscodeServices.window.showOpenDialog({
         canSelectFiles: true,
         canSelectFolders: false,
         canSelectMany: true,
@@ -1009,7 +1045,7 @@ export class ChatController {
       const images: Array<{ base64: string; mimeType: string }> = [];
       for (const uri of uris) {
         try {
-          const raw = await vscode.workspace.fs.readFile(uri);
+          const raw = await this.vscodeServices.workspace.fs.readFile(uri);
           const name = uri.path.split('/').pop() || uri.path;
           if (raw.byteLength > ChatController.MAX_IMAGE_SIZE_BYTES) {
             const msg = (strings.imageTooLarge || 'Image too large: {name}')

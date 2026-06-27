@@ -60,6 +60,7 @@ export function getWebviewChatBaseCss(): string {
         min-width: 0;
         min-height: 0;
         overflow: hidden;
+        position: relative;
       }
 
       .stage {

@@ -42,21 +42,38 @@ ${SHARED_TOAST_STYLE}
   overflow: hidden;
 }
 
+/* 回收站模式提示横幅 */
+.recycle-bin-banner {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  background-color: var(--vscode-inputValidation-warningBackground, var(--panel-bg-strong));
+  border-bottom: 1px solid var(--vscode-inputValidation-warningBorder, var(--border));
+  font-size: 12px;
+  color: var(--vscode-inputValidation-warningForeground, var(--fg));
+  flex-shrink: 0;
+}
+
+.recycle-bin-banner .codicon {
+  font-size: 14px;
+}
+
 /* ─── 搜索框 ───────────────────────────────────────────────── */
 .search-box {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
-  gap: 4px;
   padding: 6px 10px 4px;
   background-color: var(--bg);
+  position: relative;
 }
 
 .search-box input {
   flex: 1 1 auto;
   min-width: 0;
   height: 26px;
-  padding: 0 6px;
+  padding: 0 24px 0 24px;
   font-family: var(--vscode-font-family);
   font-size: var(--vscode-font-size, 13px);
   color: var(--input-fg);
@@ -69,6 +86,72 @@ ${SHARED_TOAST_STYLE}
 
 .search-box input:focus {
   border-color: var(--accent);
+}
+
+/* 搜索框左侧放大镜图标（纯装饰，不响应点击） */
+.search-icon {
+  position: absolute;
+  left: 16px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 13px;
+  color: var(--muted);
+  pointer-events: none;
+  z-index: 1;
+}
+
+/* 清除按钮：位于输入框内部右侧 */
+.search-clear {
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-family: codicon, var(--vscode-font-family);
+  font-size: 12px;
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+  opacity: 0;
+  transition: opacity var(--duration-normal) ease, background var(--duration-normal) ease, color var(--duration-normal) ease;
+  z-index: 1;
+}
+
+/* 输入框有内容、聚焦或 hover 时显示清除按钮 */
+.search-box:hover .search-clear,
+.search-box input:focus ~ .search-clear,
+.search-box input:not(:placeholder-shown) ~ .search-clear,
+.search-clear:focus {
+  opacity: 1;
+}
+
+.search-clear:hover {
+  background-color: var(--panel-bg-strong);
+  color: var(--fg);
+}
+
+.search-clear:active {
+  background-color: var(--vscode-toolbar-activeBackground, var(--vscode-list-hoverBackground));
+}
+
+/* 搜索框聚焦高亮（由 focusSearch 消息触发，600ms 后自动移除） */
+@keyframes search-box-glow {
+  0% { outline-color: var(--accent); outline-offset: 3px; }
+  100% { outline-color: transparent; outline-offset: 2px; }
+}
+
+.search-box.search-box-focused {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-md);
+  animation: search-box-glow 0.6s ease-out forwards;
 }
 
 .search-box input::placeholder {
@@ -96,7 +179,7 @@ ${SHARED_TOAST_STYLE}
 .tree-group {
   display: flex;
   align-items: center;
-  height: 22px;
+  height: 26px;
   padding: 0 8px 0 4px;
   cursor: default;
   color: var(--fg);
@@ -129,6 +212,7 @@ ${SHARED_TOAST_STYLE}
   flex: 0 0 auto;
   display: none;
   gap: 2px;
+  margin-left: auto;
 }
 
 .tree-group:hover .tree-group-actions {
@@ -138,8 +222,8 @@ ${SHARED_TOAST_STYLE}
 /* ─── 叶子行 ───────────────────────────────────────────────── */
 .tree-item {
   display: flex;
-  align-items: center;
-  height: 22px;
+  align-items: stretch;
+  min-height: 36px;
   padding-right: 8px;
   cursor: default;
   color: var(--fg);
@@ -165,11 +249,32 @@ ${SHARED_TOAST_STYLE}
 
 .tree-item-icon {
   flex: 0 0 auto;
-  width: 16px;
-  margin-right: 4px;
-  font-size: 14px;
-  text-align: center;
+  width: 36px;
+  height: 36px;
+  margin-right: 8px;
+  font-size: 20px !important;
   color: var(--fg);
+  position: relative;
+}
+
+/* Absolute centering for codicon ::before */
+.tree-item-icon::before {
+  font-size: 20px !important;
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  line-height: 1;
+}
+
+.tree-item-content {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  padding: 4px 0;
 }
 
 .tree-item-label {
@@ -177,14 +282,15 @@ ${SHARED_TOAST_STYLE}
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .tree-item-description {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-width: 0;
-  margin-left: 8px;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--muted);
   font-size: 11px;
 }
@@ -226,9 +332,14 @@ ${SHARED_TOAST_STYLE}
   background-color: var(--vscode-toolbar-activeBackground, var(--vscode-list-hoverBackground));
 }
 
+.icon-button-danger:hover {
+  background-color: var(--vscode-inputValidation-errorBackground, var(--vscode-list-hoverBackground));
+  color: var(--vscode-errorForeground, var(--fg));
+}
+
 /* ─── spacer 空行（占位填充） ──────────────────────────────── */
 .tree-spacer {
-  height: 22px;
+  height: 26px;
 }
 
 /* ─── 右键菜单 ─────────────────────────────────────────────── */
@@ -325,5 +436,21 @@ ${SHARED_TOAST_STYLE}
 /* 复用 .tree-item 布局，但设置项是可点击的导航入口 */
 .settings-item {
   cursor: pointer;
+}
+
+/* ─── 内联编辑输入框 ──────────────────────────────────────── */
+.inline-edit-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 20px;
+  padding: 0 4px;
+  font-family: var(--vscode-font-family);
+  font-size: inherit;
+  color: var(--input-fg);
+  background-color: var(--input-bg);
+  border: 1px solid var(--accent, var(--vscode-focusBorder));
+  border-radius: var(--radius-sm);
+  outline: none;
+  box-shadow: 0 0 0 1px var(--accent, var(--vscode-focusBorder));
 }`;
 }

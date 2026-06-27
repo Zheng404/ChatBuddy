@@ -4,7 +4,6 @@
  * 负责将内存中的 `PersistedStateLite` 异步持久化到 Compass 结构化存储，
  * 以及从存储中恢复状态。管理防抖持久化、版本冲突检测和数据一致性。
  */
-import * as vscode from 'vscode';
 
 import { cloneDefaultModels } from './modelCatalog';
 import { ChatStorage } from './chatStorage';
@@ -26,6 +25,10 @@ type PersistenceServiceContext = {
   getProviderApiKeys: () => Record<string, string>;
   setProviderApiKeys: (providerApiKeys: Record<string, string>) => void;
   bumpVersion: () => void;
+  /** 获取系统语言（用于本地化） */
+  getLanguage: () => string;
+  /** 显示警告消息 */
+  showWarningMessage: (message: string) => Thenable<string | undefined>;
 };
 
 /**
@@ -165,8 +168,8 @@ export class StatePersistenceService {
       return;
     }
     this.persistFailureNotified = true;
-    const locale = resolveLocale(undefined, vscode.env.language);
-    void vscode.window.showWarningMessage(getStrings(locale).dataSaveFailed);
+    const locale = resolveLocale(undefined, this.context.getLanguage());
+    void this.context.showWarningMessage(getStrings(locale).dataSaveFailed);
   }
 
   /**

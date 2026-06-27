@@ -1,8 +1,8 @@
 /**
  * 侧边栏视图共用纯函数集合。
  *
- * 从助手视图（assistantsView）和会话视图（sessionsView）中提取出的无副作用辅助函数，
- * 供旧的 TreeProvider 与未来的 WebviewView Provider 共同复用。
+ * 从助手视图（assistantsView）中提取出的无副作用辅助函数，
+ * 供 AssistantsSidebarViewProvider 的 buildAssistantsState() 使用。
  *
  * 包含：
  * - 分组/助手的排序比较（compareGroups、compareAssistants）

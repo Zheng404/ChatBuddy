@@ -4,7 +4,6 @@
  * 从 settingsCenterPanel 的 handleMessage 方法中提取，
  * 通过依赖注入接口解耦与控制器实例的直接绑定。
  */
-import * as vscode from 'vscode';
 
 import { formatString } from './i18n';
 import { parseModelRef } from './modelCatalog';
@@ -26,6 +25,7 @@ import type {
   SettingsCenterOutbound
 } from './settingsTypes';
 import { normalizeMcpServers, normalizeMcpToolRounds } from './settingsTypes';
+import type { VscodeServices } from './vscodeServices';
 
 // ─── 依赖注入接口 ────────────────────────────────────────────────────
 
@@ -33,6 +33,7 @@ export interface SettingsMessageHandlerDeps {
   readonly repository: ChatStateRepository;
   readonly providerClient: OpenAICompatibleClient;
   readonly mcpRuntime: McpRuntime;
+  readonly vscodeServices: VscodeServices;
   readonly onSave: (settings: ChatBuddySettings) => void;
   readonly onReset: (skipConfirm?: boolean) => Promise<boolean> | boolean;
   readonly onExportData: () => Promise<SettingsActionResult | undefined> | SettingsActionResult | undefined;
@@ -314,15 +315,13 @@ export async function handleSettingsMessage(
 
 async function handleRequestAddMcpGroup(deps: SettingsMessageHandlerDeps): Promise<void> {
   const strings = deps.getStrings();
-  const input = await vscode.window.showInputBox({
-    prompt: strings.mcpGroupNameLabel || 'Group Name',
-    value: 'New Group',
-    ignoreFocusOut: true,
-    validateInput: (value) => {
-      if (!value || !value.trim()) {
-        return strings.mcpGroupNameRequired || 'Group name is required';
-      }
-      return undefined;
+  const input = await deps.vscodeServices.modal.showInput({
+    title: strings.mcpGroupNameLabel || 'Group Name',
+    label: strings.mcpGroupNameLabel || 'Group Name',
+    placeholder: strings.mcpGroupNameLabel || 'Group Name',
+    defaultValue: 'New Group',
+    validation: {
+      required: true
     }
   });
   if (input?.trim()) {
@@ -389,12 +388,15 @@ async function handleToggleProviderEnabled(
   // 命令面板等其它路径暂无，保留兜底确认逻辑
   if (!message.payload.skipConfirm) {
     if (!enabled) {
-      const confirmDisable = await vscode.window.showWarningMessage(
+      const confirmDisable = await deps.vscodeServices.modal.showWarningConfirm(
         formatString(strings.confirmDisableProvider, { name: target.name || providerId }),
-        { modal: true },
-        strings.disableProviderAction
+        {
+          title: strings.disableProviderAction,
+          confirmLabel: strings.disableProviderAction,
+          cancelLabel: strings.cancelAction
+        }
       );
-      if (confirmDisable !== strings.disableProviderAction) {
+      if (confirmDisable !== 'confirm') {
         return;
       }
     }
@@ -427,14 +429,17 @@ async function handleDeleteProvider(
   // webview 已确认时跳过 VS Code 原生对话框，避免关闭面板导致对话框被取消
   // skipConfirm=false 为兜底路径（前端未覆盖时保留 Host 端确认）
   if (!message.payload.skipConfirm) {
-    const confirmDelete = await vscode.window.showWarningMessage(
+    const confirmDelete = await deps.vscodeServices.modal.showWarningConfirm(
       formatString(strings.confirmDeleteProvider, {
         name: providerName || providerId
       }),
-      { modal: true },
-      strings.deleteProviderAction
+      {
+        title: strings.deleteProviderAction,
+        confirmLabel: strings.deleteProviderAction,
+        cancelLabel: strings.cancelAction
+      }
     );
-    if (confirmDelete !== strings.deleteProviderAction) {
+    if (confirmDelete !== 'confirm') {
       return;
     }
   }
@@ -472,14 +477,17 @@ async function handleDeleteMcpServer(
 
   // 前端 webview 已确认时跳过 VS Code 原生对话框（A 类：webview 内触发）
   if (!message.payload.skipConfirm) {
-    const confirmDelete = await vscode.window.showWarningMessage(
+    const confirmDelete = await deps.vscodeServices.modal.showWarningConfirm(
       formatString(strings.mcpDeleteConfirm || 'Are you sure you want to delete server "{name}"?', {
         name: serverName || serverId
       }),
-      { modal: true },
-      strings.mcpDeleteServerAction || 'Delete'
+      {
+        title: strings.mcpDeleteServerAction || 'Delete',
+        confirmLabel: strings.mcpDeleteServerAction || 'Delete',
+        cancelLabel: strings.cancelAction
+      }
     );
-    if (confirmDelete !== (strings.mcpDeleteServerAction || 'Delete')) {
+    if (confirmDelete !== 'confirm') {
       return;
     }
   }
@@ -605,14 +613,17 @@ async function handleDeleteTemplate(
   const strings = deps.getStrings();
   // 前端 webview 已确认时跳过 VS Code 原生对话框（A 类：webview 内触发）
   if (!message.skipConfirm) {
-    const confirmDelete = await vscode.window.showWarningMessage(
+    const confirmDelete = await deps.vscodeServices.modal.showWarningConfirm(
       formatString(strings.templateDeleteConfirm || 'Are you sure you want to delete template "{name}"?', {
         name: message.templateName || message.templateId
       }),
-      { modal: true },
-      strings.deleteAction || 'Delete'
+      {
+        title: strings.deleteAction || 'Delete',
+        confirmLabel: strings.deleteAction || 'Delete',
+        cancelLabel: strings.cancelAction
+      }
     );
-    if (confirmDelete !== (strings.deleteAction || 'Delete')) {
+    if (confirmDelete !== 'confirm') {
       return;
     }
   }
@@ -627,15 +638,12 @@ async function handleRenameTemplate(
   const strings = deps.getStrings();
   let name = message.name;
   if (!name?.trim()) {
-    const input = await vscode.window.showInputBox({
-      prompt: strings.templateRenamePrompt || 'Enter new template name',
-      value: message.currentName || '',
-      ignoreFocusOut: true,
-      validateInput: (value) => {
-        if (!value || !value.trim()) {
-          return strings.templateRenamePrompt || 'Name cannot be empty';
-        }
-        return undefined;
+    const input = await deps.vscodeServices.modal.showInput({
+      title: strings.templateRenamePrompt || 'Enter new template name',
+      label: strings.templateRenamePrompt || 'Enter new template name',
+      defaultValue: message.currentName || '',
+      validation: {
+        required: true
       }
     });
     if (!input) {
@@ -650,7 +658,7 @@ async function handleRenameTemplate(
 }
 
 async function handleBrowseBackupDir(deps: SettingsMessageHandlerDeps): Promise<void> {
-  const result = await vscode.window.showOpenDialog({
+  const result = await deps.vscodeServices.window.showOpenDialog({
     canSelectFiles: false,
     canSelectFolders: true,
     canSelectMany: false,

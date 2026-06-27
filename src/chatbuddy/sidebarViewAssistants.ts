@@ -87,24 +87,26 @@ export interface AssistantsSidebarViewProviderDeps {
   repository: ChatStateRepository;
   getLocale: () => RuntimeLocale;
   getStrings: () => RuntimeStrings;
+  vscodeAdapter?: import('./abstractions/vscode').VscodeAdapter;
 }
 
 export class AssistantsSidebarViewProvider extends BaseSidebarViewProvider<AssistantsViewState, SidebarInbound> {
   private readonly deps: AssistantsSidebarViewProviderDeps;
   private searchKeyword = '';
+  private mode: AssistantsViewMode = 'main';
 
   constructor(
     deps: AssistantsSidebarViewProviderDeps,
     extensionUri: vscode.Uri,
-    htmlBuilder: (webview: vscode.Webview) => string,
-    public readonly mode: AssistantsViewMode
+    htmlBuilder: (webview: vscode.Webview) => string
   ) {
     super(
       extensionUri,
-      mode === 'recycle' ? 'chatbuddy.recycleBinView' : 'chatbuddy.assistantsView',
+      'chatbuddy.assistantsView',
       htmlBuilder,
       // onReady 握手完成后立即推送初始状态
-      () => this.postState(this.buildState())
+      () => this.postState(this.buildState()),
+      deps.vscodeAdapter
     );
     this.deps = deps;
   }
@@ -138,6 +140,12 @@ export class AssistantsSidebarViewProvider extends BaseSidebarViewProvider<Assis
         this.searchKeyword = message.keyword.trim().toLowerCase();
         this.postState(this.buildState());
         break;
+      case 'modalResult':
+        // 转发 Modal 结果给 VscodeAdapter
+        if (this.vscodeAdapter) {
+          this.vscodeAdapter.handleModalResult(message);
+        }
+        break;
     }
   }
 
@@ -148,12 +156,38 @@ export class AssistantsSidebarViewProvider extends BaseSidebarViewProvider<Assis
     this.postState(this.buildState());
   }
 
+  /** 切换回收站/助手列表模式 */
+  public toggleRecycleBin(): void {
+    this.mode = this.mode === 'main' ? 'recycle' : 'main';
+    this.searchKeyword = '';
+    // 设置 VS Code 上下文变量，用于控制菜单按钮的启用/禁用状态
+    void vscode.commands.executeCommand('setContext', 'chatbuddy.isRecycleBinMode', this.mode === 'recycle');
+    this.postState(this.buildState());
+  }
+
+  /** 当前是否为回收站模式 */
+  public isRecycleBinMode(): boolean {
+    return this.mode === 'recycle';
+  }
+
   /** 折叠全部分组（仅 main 模式有意义） */
   public collapseAll(): void {
     const groups = this.deps.repository.getGroups();
     for (const group of groups) {
       if (group.id !== DELETED_GROUP_ID) {
         this.deps.repository.setGroupCollapsed(group.id, true);
+      }
+    }
+    // setGroupCollapsed 已 bump()，立即推送新状态（不依赖 refreshAll）
+    this.postState(this.buildState());
+  }
+
+  /** 展开全部分组（仅 main 模式有意义） */
+  public expandAll(): void {
+    const groups = this.deps.repository.getGroups();
+    for (const group of groups) {
+      if (group.id !== DELETED_GROUP_ID) {
+        this.deps.repository.setGroupCollapsed(group.id, false);
       }
     }
     // setGroupCollapsed 已 bump()，立即推送新状态（不依赖 refreshAll）
@@ -178,7 +212,7 @@ export class AssistantsSidebarViewProvider extends BaseSidebarViewProvider<Assis
  *
  * 与原 AssistantsTreeProvider.getChildren 行为对齐：
  * - main 模式：分组排序后过滤无命中的自定义分组（默认分组始终保留），助手按 groupId 归属各分组
- * - recycle 模式：无分组，助手平铺
+ * - recycle 模式：按原分组分类显示已删除助手（仅显示有已删除助手的分组）
  */
 export function buildAssistantsState(
   repository: ChatStateRepository,
@@ -201,39 +235,26 @@ export function buildAssistantsState(
     .filter((a) => matchAssistantSearch(a, keyword))
     .sort(compareAssistants);
 
+  // 在 recycle 模式下，使用 originalGroupId 作为助手的分组归属
   const assistants: AssistantsAssistantState[] = visibleAssistants.map((a) => ({
     id: a.id,
     name: a.name,
     note: a.note.trim(),
     avatar: a.avatar?.trim() || undefined,
-    groupId: a.groupId,
+    groupId: mode === 'recycle' ? (a.originalGroupId || DEFAULT_GROUP_ID) : a.groupId,
     pinned: a.pinned,
     isDeleted: a.isDeleted,
     contextValue: getAssistantContextValue(a)
   }));
 
-  if (mode === 'recycle') {
-    return {
-      mode,
-      locale,
-      strings,
-      selectedAssistantId,
-      collapsedGroupIds,
-      groups: [],
-      assistants,
-      searchKeyword: keyword,
-      minRecycleRows: MIN_RECYCLE_VIEW_ROWS
-    };
-  }
-
-  // main 模式：分组排序后过滤无命中的自定义分组（默认分组始终保留）
+  // 分组排序：recycle 模式排除 DELETED_GROUP_ID，main 模式也排除
   const sortedGroups = repository
     .getGroups()
     .filter((g) => g.id !== DELETED_GROUP_ID)
     .sort(compareGroups);
 
   const groups: AssistantsGroupState[] = sortedGroups
-    .filter((g) => groupHasVisibleAssistants(g, visibleAssistants, keyword))
+    .filter((g) => groupHasVisibleAssistants(g, visibleAssistants, keyword, mode))
     .map((g) => ({
       id: g.id,
       name: g.name,
@@ -269,8 +290,14 @@ export function buildAssistantsState(
 function groupHasVisibleAssistants(
   group: AssistantGroup,
   visibleAssistants: AssistantProfile[],
-  keyword: string
+  keyword: string,
+  mode: AssistantsViewMode
 ): boolean {
+  // 回收站模式：只显示有已删除助手的分组
+  if (mode === 'recycle') {
+    return visibleAssistants.some((a) => a.groupId === group.id);
+  }
+  // 主模式：无搜索时显示所有分组（含空分组）；搜索时默认分组始终保留
   if (!keyword) { return true; }
   if (group.id === DEFAULT_GROUP_ID) { return true; }
   return visibleAssistants.some((a) => a.groupId === group.id);

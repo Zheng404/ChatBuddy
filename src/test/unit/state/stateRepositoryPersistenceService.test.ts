@@ -37,7 +37,9 @@ test('persist can recover after a failed persist attempt', async () => {
     },
     getProviderApiKeys: () => ({}),
     setProviderApiKeys: () => undefined,
-    bumpVersion: () => undefined
+    bumpVersion: () => undefined,
+    getLanguage: () => 'en',
+    showWarningMessage: () => Promise.resolve(undefined)
   });
 
   (persistence as unknown as { persistMaxRetries: number }).persistMaxRetries = 0;

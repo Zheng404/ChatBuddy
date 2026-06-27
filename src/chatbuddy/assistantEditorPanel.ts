@@ -24,6 +24,7 @@ import type {
 import { toUpdatePayload, getAvailableAvatarIcons, buildEditorGroups } from './assistantEditorTypes';
 import { getAssistantEditorStyles } from './assistantEditorStyles';
 import { getAssistantEditorHtmlBody, getAssistantEditorJs } from './assistantEditorJs';
+import type { VscodeServices } from './vscodeServices';
 
 export class AssistantEditorPanelController {
   private panel: vscode.WebviewPanel | undefined;
@@ -33,7 +34,8 @@ export class AssistantEditorPanelController {
   constructor(
     private readonly repository: ChatStateRepository,
     private readonly onSave: (assistantId: string, patch: UpdateAssistantInput) => void,
-    private readonly onCreate: (patch: UpdateAssistantInput) => string | undefined
+    private readonly onCreate: (patch: UpdateAssistantInput) => string | undefined,
+    private readonly vscodeServices: VscodeServices
   ) {}
 
   public openAssistantEditor(assistantId: string): void {
@@ -219,24 +221,20 @@ export class AssistantEditorPanelController {
   private async pickAvatar(currentAvatar?: string): Promise<string | undefined> {
     const strings = this.getStrings();
     const icons = getAvailableAvatarIcons();
-    const picked = await vscode.window.showQuickPick(
-      icons.map((icon) => ({
-        label: `$(${icon}) ${icon}`,
-        description: icon === (currentAvatar?.trim() || '') ? strings.assistantAvatarSelected : undefined,
-        icon
-      })),
-      {
-        title: strings.assistantAvatarQuickPickTitle,
-        placeHolder: strings.assistantAvatarQuickPickPlaceholder,
-        ignoreFocusOut: true,
-        matchOnDescription: true
-      }
-    );
-    return picked?.icon;
+    const items = icons.map((icon) => ({
+      label: `$(${icon}) ${icon}`,
+      description: icon === (currentAvatar?.trim() || '') ? strings.assistantAvatarSelected : undefined,
+      value: icon
+    }));
+    const picked = await this.vscodeServices.modal.showQuickPick(items, {
+      title: strings.assistantAvatarQuickPickTitle,
+      message: strings.assistantAvatarQuickPickPlaceholder
+    });
+    return picked ? (picked as any).value : undefined;
   }
 
   private getStrings(): RuntimeStrings {
-    const locale = resolveLocale(this.repository.getSettings().locale, vscode.env.language);
+    const locale = resolveLocale(this.repository.getSettings().locale, this.vscodeServices.env.language);
     return getStrings(locale);
   }
 

@@ -11,6 +11,7 @@ import { escapeHtml, resolveLocaleString, warn } from '../chatbuddy/utils';
 import { ChatStateRepository } from '../chatbuddy/stateRepository';
 import { ChatSessionDetail } from '../chatbuddy/types';
 import type { ActivationSidebarViewProviders } from './activationTypes';
+import type { VscodeServices } from '../chatbuddy/vscodeServices';
 
 export type ExtensionContext = {
   repository: ChatStateRepository;
@@ -18,6 +19,7 @@ export type ExtensionContext = {
   settingsCenterPanelController: SettingsCenterPanelController;
   assistantEditorPanelController: AssistantEditorPanelController;
   sidebarViewProviders: ActivationSidebarViewProviders;
+  vscodeServices: VscodeServices;
   refreshAll: () => void;
   getRuntimeLocale: () => string;
   getRuntimeStrings: () => Record<string, string>;

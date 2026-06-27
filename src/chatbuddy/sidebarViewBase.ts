@@ -15,6 +15,7 @@
  */
 import * as vscode from 'vscode';
 import { postMessageSafely } from './utils';
+import type { VscodeAdapter } from './abstractions/vscode';
 
 export abstract class BaseSidebarViewProvider<TState, TMessage extends { type: string }>
   implements vscode.WebviewViewProvider
@@ -28,7 +29,8 @@ export abstract class BaseSidebarViewProvider<TState, TMessage extends { type: s
     protected readonly extensionUri: vscode.Uri,
     protected readonly viewType: string,
     private readonly htmlBuilder: (webview: vscode.Webview) => string,
-    private readonly onReadyCallback: () => void
+    private readonly onReadyCallback: () => void,
+    protected readonly vscodeAdapter?: VscodeAdapter
   ) {}
 
   public resolveWebviewView(view: vscode.WebviewView): void {
@@ -39,6 +41,15 @@ export abstract class BaseSidebarViewProvider<TState, TMessage extends { type: s
       this.handleMessageWrapper(raw as TMessage);
     });
     view.onDidDispose(() => this.dispose(), null, this.disposables);
+
+    // 注册 Modal postMessage 函数
+    if (this.vscodeAdapter) {
+      this.vscodeAdapter.registerModalPostMessage(this.viewType, (message: unknown) => {
+        if (this.view) {
+          postMessageSafely(this.view.webview.postMessage(message));
+        }
+      });
+    }
   }
 
   /** 全量状态推送，未 ready 时静默丢弃避免首屏竞态 */
@@ -92,5 +103,10 @@ export abstract class BaseSidebarViewProvider<TState, TMessage extends { type: s
     this.disposables.forEach((d) => d.dispose());
     this.disposables.length = 0;
     this.view = undefined;
+
+    // 注销 Modal postMessage 函数
+    if (this.vscodeAdapter) {
+      this.vscodeAdapter.unregisterModalPostMessage(this.viewType);
+    }
   }
 }

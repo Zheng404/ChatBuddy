@@ -34,6 +34,10 @@ export function getSettingsCenterHtml(webview: vscode.Webview): string {
             <span class="codicon codicon-chevron-left"></span>
           </button>
           <nav class="settings-tabs" id="settingsTabs">
+            <button class="nav-item" id="navGeneral" type="button" data-section="general">
+              <span class="nav-item-icon"><span class="codicon codicon-settings-gear"></span></span>
+              <span class="nav-item-title" id="navGeneralTitle"></span>
+            </button>
             <button class="nav-item" id="navModelConfig" type="button" data-section="modelConfig">
               <span class="nav-item-icon"><span class="codicon codicon-hubot"></span></span>
               <span class="nav-item-title" id="navModelConfigTitle"></span>
@@ -53,10 +57,6 @@ export function getSettingsCenterHtml(webview: vscode.Webview): string {
             <button class="nav-item" id="navTemplates" type="button" data-section="templates">
               <span class="nav-item-icon"><span class="codicon codicon-layout"></span></span>
               <span class="nav-item-title" id="navTemplatesTitle"></span>
-            </button>
-            <button class="nav-item" id="navGeneral" type="button" data-section="general">
-              <span class="nav-item-icon"><span class="codicon codicon-settings-gear"></span></span>
-              <span class="nav-item-title" id="navGeneralTitle"></span>
             </button>
             <button class="nav-item" id="navAbout" type="button" data-section="about">
               <span class="nav-item-icon"><span class="codicon codicon-info"></span></span>

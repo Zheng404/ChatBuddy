@@ -11,7 +11,7 @@ import { formatString } from '../chatbuddy/i18n';
 import type { ExtensionContext } from './shared';
 
 export function registerAssistantManagementCommands(ctx: ExtensionContext): vscode.Disposable[] {
-  const { repository, chatController, assistantEditorPanelController, refreshAll, getRuntimeStrings } = ctx;
+  const { repository, chatController, assistantEditorPanelController, vscodeServices, refreshAll, getRuntimeStrings } = ctx;
   const strings = getRuntimeStrings;
 
   return [
@@ -30,10 +30,17 @@ export function registerAssistantManagementCommands(ctx: ExtensionContext): vsco
       if (!id) { return; }
       const assistant = repository.getAssistantById(id);
       if (!assistant || assistant.isDeleted) {
-        void vscode.window.showWarningMessage(strings().assistantEditDeletedBlocked);
+        void vscodeServices.modal.showConfirm(strings().assistantEditDeletedBlocked, { type: 'warning', targetView: 'chatbuddy.assistantsView' });
         return;
       }
       assistantEditorPanelController.openAssistantEditor(id);
+    }),
+    vscode.commands.registerCommand('chatbuddy.renameAssistant', (assistantId?: string, newName?: string) => {
+      if (!assistantId || !newName?.trim()) { return; }
+      const assistant = repository.getAssistantById(assistantId);
+      if (!assistant || assistant.isDeleted) { return; }
+      repository.updateAssistant(assistantId, { name: newName.trim() });
+      refreshAll();
     }),
     vscode.commands.registerCommand('chatbuddy.softDeleteAssistant', async (assistantId?: string) => {
       if (!assistantId) { return; }
@@ -67,22 +74,26 @@ export function registerAssistantManagementCommands(ctx: ExtensionContext): vsco
     vscode.commands.registerCommand('chatbuddy.emptyRecycleBin', async () => {
       const deletedAssistants = repository.getAssistants().filter((assistant) => assistant.isDeleted);
       if (deletedAssistants.length === 0) {
-        void vscode.window.showInformationMessage(strings().recycleBinAlreadyEmpty);
+        void vscodeServices.modal.showConfirm(strings().recycleBinAlreadyEmpty, { type: 'info', targetView: 'chatbuddy.assistantsView' });
         return;
       }
-      const confirm = await vscode.window.showWarningMessage(
+      const confirm = await vscodeServices.modal.showWarningConfirm(
         formatString(strings().confirmEmptyRecycleBin, { count: String(deletedAssistants.length) }),
-        { modal: true },
-        strings().emptyRecycleBinAction
+        {
+          title: strings().emptyRecycleBinAction,
+          confirmLabel: strings().emptyRecycleBinAction,
+          cancelLabel: strings().cancelAction,
+          targetView: 'chatbuddy.assistantsView'
+        }
       );
-      if (confirm !== strings().emptyRecycleBinAction) { return; }
+      if (confirm !== 'confirm') { return; }
       for (const assistant of deletedAssistants) {
         chatController.disposePanelForAssistant(assistant.id);
       }
       const removedCount = await repository.hardDeleteDeletedAssistants();
       chatController.openAssistantChat();
       refreshAll();
-      void vscode.window.showInformationMessage(formatString(strings().recycleBinEmptied, { count: String(removedCount) }));
+      void vscodeServices.modal.showConfirm(formatString(strings().recycleBinEmptied, { count: String(removedCount) }), { type: 'info', targetView: 'chatbuddy.assistantsView' });
     })
   ];
 }

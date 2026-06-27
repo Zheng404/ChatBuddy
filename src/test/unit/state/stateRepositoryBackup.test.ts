@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import type { ExtensionContext } from 'vscode';
 
 import { ChatStorage } from '../../../chatbuddy/chatStorage';
 import { ChatStateRepository } from '../../../chatbuddy/stateRepository';
 import type { ChatBuddySettings, ProviderProfile } from '../../../chatbuddy/types';
+import type { VscodeServices } from '../../../chatbuddy/vscodeServices';
 
 type TestRepositoryHandle = {
   repository: ChatStateRepository;
@@ -32,12 +32,25 @@ function getStorage(repository: ChatStateRepository): ChatStorage {
   return (repository as unknown as { storage: ChatStorage }).storage;
 }
 
+function makeVscodeServices(): VscodeServices {
+  return {
+    env: { language: 'en' },
+    window: {
+      showWarningMessage: () => Promise.resolve(undefined)
+    }
+  } as any;
+}
+
 async function createRepository(): Promise<TestRepositoryHandle> {
   const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'chatbuddy-repository-test-'));
   const repository = new ChatStateRepository({
     globalStorageUri: {
-      fsPath: tmpDir,
+      scheme: 'file',
+      authority: '',
       path: tmpDir,
+      query: '',
+      fragment: '',
+      fsPath: tmpDir,
       toString: () => tmpDir
     },
     globalState: {
@@ -45,7 +58,7 @@ async function createRepository(): Promise<TestRepositoryHandle> {
       update: () => Promise.resolve(),
       keys: () => []
     }
-  } as unknown as ExtensionContext);
+  }, makeVscodeServices());
   await repository.initialize();
   return {
     repository,

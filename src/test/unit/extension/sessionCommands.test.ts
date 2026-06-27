@@ -92,29 +92,26 @@ function createMockContext(overrides: Partial<ExtensionContext> = {}): Extension
         clearSearch: () => undefined,
         collapseAll: () => undefined,
         focusSearch: () => undefined,
-        scrollToAssistant: () => undefined
-      },
-      recycleBinViewProvider: {
-        clearSearch: () => undefined,
-        collapseAll: () => undefined,
-        focusSearch: () => undefined,
-        scrollToAssistant: () => undefined
-      },
-      sessionsViewProvider: {
-        clearSearch: () => undefined,
-        focusSearch: () => undefined,
-        scrollToSession: () => undefined,
-        postState: () => undefined,
-        buildState: () => undefined
+        scrollToAssistant: () => undefined,
+        toggleRecycleBin: () => undefined,
+        isRecycleBinMode: () => false
       }
     } as unknown as ExtensionContext['sidebarViewProviders'],
+    vscodeServices: {
+      modal: {
+        showConfirm: async () => undefined,
+        showWarningConfirm: async () => undefined,
+        showInput: async () => undefined,
+        showQuickPick: async () => undefined,
+        showModal: async () => ({ button: 'close', closed: true })
+      }
+    } as unknown as ExtensionContext['vscodeServices'],
     refreshAll: () => undefined,
     getRuntimeLocale: () => 'en',
     getRuntimeStrings: () => ({
       deleteAction: 'Delete',
       clearAllSessionsAction: 'Clear All',
       exportSessionAction: 'Export',
-      sessionSearchPlaceholder: 'Search sessions',
       renameSessionPrompt: 'Rename session',
       noAssistantSelectedBody: 'No assistant selected',
       noSessionsToRename: 'No sessions to rename',
@@ -182,9 +179,7 @@ describe('registerSessionCommands', () => {
     const ctx = createMockContext();
     const disposables = registerSessionCommands(ctx);
 
-    assert.equal(disposables.length, 9);
-    assert.ok(registeredCommands.has('chatbuddy.searchSessions'));
-    assert.ok(registeredCommands.has('chatbuddy.clearSessionSearch'));
+    assert.equal(disposables.length, 7);
     assert.ok(registeredCommands.has('chatbuddy.createSession'));
     assert.ok(registeredCommands.has('chatbuddy.renameSession'));
     assert.ok(registeredCommands.has('chatbuddy.deleteSession'));

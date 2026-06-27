@@ -16,6 +16,7 @@ import { getWebviewChatMarkdownCss } from './webviewChatMarkdownCss';
 import { getWebviewChatComposerCss } from './webviewChatComposerCss';
 import { getWebviewChatToolsCss } from './webviewChatToolsCss';
 import { getWebviewChatSearchModalCss } from './webviewChatSearchModalCss';
+import { getWebviewChatSessionPanelCss } from './webviewChatSessionPanelCss';
 
 /**
  * Returns the CSS for the chat webview panel.
@@ -30,6 +31,7 @@ ${getWebviewChatMarkdownCss()}
 ${getWebviewChatComposerCss()}
 ${getWebviewChatToolsCss()}
 ${getWebviewChatSearchModalCss()}
+${getWebviewChatSessionPanelCss()}
 ${SHARED_TOAST_STYLE}
   `;
 }

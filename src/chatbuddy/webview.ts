@@ -4,6 +4,9 @@ import { buildCsp, getNonce } from './utils';
 import { getChatPanelCss } from './webviewChatStyles';
 import { getChatBodyHtml } from './webviewChatHtml';
 import { getChatScript } from './webviewChatScript';
+import { MODAL_CSS } from './webviewModalCss';
+import { MODAL_HTML } from './webviewModalHtml';
+import { MODAL_SCRIPT } from './webviewModalScript';
 
 /**
  * Assembles and returns the full HTML document for the chat webview panel.
@@ -30,9 +33,11 @@ export function getChatWebviewHtml(webview: vscode.Webview, extensionUri: vscode
     <title>ChatBuddy</title>
     <style>${codiconStyleText}</style>
     <style>${getChatPanelCss()}</style>
+    <style>${MODAL_CSS}</style>
   </head>
   <body>
     ${getChatBodyHtml()}
+    ${MODAL_HTML}
     <script nonce="${nonce}">
       // Polyfill for DOMMatrix / WebKitCSSMatrix (required by Mermaid in some VS Code/Electron versions)
       if (typeof DOMMatrix === 'undefined' && typeof WebKitCSSMatrix === 'undefined') {
@@ -46,6 +51,9 @@ export function getChatWebviewHtml(webview: vscode.Webview, extensionUri: vscode
       }
     </script>
     ${getChatScript({ nonce, katexCssUri: String(katexCssUri), katexJsUri: String(katexJsUri), mermaidEsmUri: String(mermaidEsmUri) })}
+    <script nonce="${nonce}">
+      ${MODAL_SCRIPT}
+    </script>
   </body>
 </html>`;
 }

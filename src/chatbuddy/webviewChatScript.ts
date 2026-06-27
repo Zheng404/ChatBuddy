@@ -9,6 +9,7 @@ import { getHtmlEscaperScript } from './utils/html';
 import { getChatEventScript } from './webviewChatScriptEvents';
 import { getChatMarkdownRendererScript } from './webviewChatScriptMarkdown';
 import { getChatUiScript } from './webviewChatScriptUi';
+import { getSessionPanelScript } from './webviewChatJs/sessionPanel';
 
 const LATEX_DISPLAY_BLOCK_PATTERN = String.raw`/\\\[([\s\S]+?)\\\]/g`;
 const LATEX_INLINE_BLOCK_PATTERN = String.raw`/\\\(([\s\S]+?)\\\)/g`;
@@ -24,6 +25,8 @@ export function getChatScript(args: {
   return `
     <script nonce="${nonce}">
       const vscode = acquireVsCodeApi();
+      // 暴露给 Modal 组件使用（不能重复调用 acquireVsCodeApi）
+      window.__chatVscodeApi = vscode;
 
       const icons = {
         send: '<span class="codicon codicon-send"></span>',
@@ -98,7 +101,7 @@ export function getChatScript(args: {
         sessions: [],
         selectedSessionId: undefined,
         selectedSession: undefined,
-        sessionPanelCollapsed: false,
+        sessionPanelCollapsed: true,
         providerLabel: '-',
         modelLabel: '-',
         modelOptions: [],
@@ -403,6 +406,7 @@ ${getChatMarkdownRendererScript({
   latexEnvPattern: LATEX_ENV_BLOCK_PATTERN
 })}
 ${getChatUiScript()}
+${getSessionPanelScript()}
 ${getChatEventScript()}
     </script>
 `;

@@ -9,7 +9,7 @@ import * as vscode from 'vscode';
 import type { ExtensionContext } from './shared';
 
 export function registerNavigationCommands(ctx: ExtensionContext): vscode.Disposable[] {
-  const { repository, chatController, refreshAll, getRuntimeStrings } = ctx;
+  const { repository, chatController, vscodeServices, refreshAll, getRuntimeStrings } = ctx;
   return [
     vscode.commands.registerCommand('chatbuddy.askAI', async () => {
       const strings = getRuntimeStrings();
@@ -20,12 +20,12 @@ export function registerNavigationCommands(ctx: ExtensionContext): vscode.Dispos
       const selection = editor.selection;
       const selectedText = editor.document.getText(selection);
       if (!selectedText.trim()) {
-        void vscode.window.showInformationMessage(strings.askAiEmptySelection || strings.noAssistantSelectedBody);
+        void vscodeServices.modal.showConfirm(strings.askAiEmptySelection || strings.noAssistantSelectedBody, { type: 'info' });
         return;
       }
       const assistant = repository.getSelectedAssistant();
       if (!assistant || assistant.isDeleted) {
-        void vscode.window.showInformationMessage(strings.noAssistantSelectedBody);
+        void vscodeServices.modal.showConfirm(strings.noAssistantSelectedBody, { type: 'info' });
         return;
       }
       chatController.prefillComposer(selectedText, assistant.id);

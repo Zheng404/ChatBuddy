@@ -3,11 +3,7 @@
  *
  * 注册会话的创建、重命名、删除、导出、清空等管理命令。
  *
- * 阶段 2.3：renameSession / deleteSession / exportSession 的参数从 SessionNode
- *          改为 (assistantId, sessionId)，适配 Webview View 调用。
- * 阶段 3：searchSessions / clearSessionSearch 改为转发到
- *          SessionsSidebarViewProvider.focusSearch() / clearSearch()，
- *          搜索框由 webview 内嵌实现。
+ * 会话搜索已迁移至聊天 WebView 内的浮出面板，不再需要侧边栏搜索命令。
  */
 import * as vscode from 'vscode';
 import * as os from 'os';
@@ -18,37 +14,42 @@ import type { ExtensionContext } from './shared';
 import { buildSessionExportFileName, buildSessionExportContent } from './shared';
 
 export function registerSessionCommands(ctx: ExtensionContext): vscode.Disposable[] {
-  const { repository, chatController, refreshAll, getRuntimeLocale, getRuntimeStrings, sidebarViewProviders } = ctx;
+  const { repository, chatController, vscodeServices, refreshAll, getRuntimeLocale, getRuntimeStrings } = ctx;
   const strings = getRuntimeStrings;
 
   return [
-    vscode.commands.registerCommand('chatbuddy.searchSessions', () => {
-      // 搜索框由 webview 内嵌实现，命令仅负责聚焦搜索框
-      sidebarViewProviders.sessionsViewProvider.focusSearch();
-    }),
-    vscode.commands.registerCommand('chatbuddy.clearSessionSearch', () => {
-      sidebarViewProviders.sessionsViewProvider.clearSearch();
-    }),
     vscode.commands.registerCommand('chatbuddy.createSession', () => {
       chatController.createSessionForSelectedAssistant();
       chatController.openAssistantChat();
       refreshAll();
     }),
-    vscode.commands.registerCommand('chatbuddy.renameSession', async (assistantId?: string, sessionId?: string) => {
+    vscode.commands.registerCommand('chatbuddy.renameSession', async (assistantId?: string, sessionId?: string, newName?: string) => {
       if (!assistantId || !sessionId) { return; }
       const assistant = repository.getAssistantById(assistantId);
       if (!assistant) {
-        void vscode.window.showInformationMessage(strings().noAssistantSelectedBody);
+        void vscodeServices.modal.showConfirm(strings().noAssistantSelectedBody, { type: 'info' });
         return;
       }
       const currentSession = repository.getSessionById(sessionId);
       if (!currentSession || currentSession.assistantId !== assistantId) {
-        void vscode.window.showInformationMessage(strings().noSessionsToRename);
+        void vscodeServices.modal.showConfirm(strings().noSessionsToRename, { type: 'info' });
         return;
       }
-      const nextTitle = await vscode.window.showInputBox({
-        prompt: strings().renameSessionPrompt,
-        value: currentSession.title
+
+      // 如果传入了新名称，直接使用（来自内联编辑）
+      if (newName?.trim()) {
+        repository.setSelectedAssistant(assistantId);
+        chatController.renameSessionForSelectedAssistant(sessionId, newName.trim());
+        chatController.openAssistantChat(assistantId);
+        refreshAll();
+        return;
+      }
+
+      // 否则弹出输入框（兼容其他调用方式）
+      const nextTitle = await vscodeServices.modal.showInput({
+        title: strings().renameSessionPrompt,
+        label: strings().renameSessionPrompt,
+        defaultValue: currentSession.title
       });
       if (!nextTitle?.trim()) { return; }
       repository.setSelectedAssistant(assistantId);
@@ -60,12 +61,12 @@ export function registerSessionCommands(ctx: ExtensionContext): vscode.Disposabl
       if (!assistantId || !sessionId) { return; }
       const assistant = repository.getAssistantById(assistantId);
       if (!assistant) {
-        void vscode.window.showInformationMessage(strings().noAssistantSelectedBody);
+        void vscodeServices.modal.showConfirm(strings().noAssistantSelectedBody, { type: 'info' });
         return;
       }
       const currentSession = repository.getSessionById(sessionId);
       if (!currentSession || currentSession.assistantId !== assistantId) {
-        void vscode.window.showInformationMessage(strings().noSessionsToDelete);
+        void vscodeServices.modal.showConfirm(strings().noSessionsToDelete, { type: 'info' });
         return;
       }
       // 前端 webview 已通过 Danger Modal 确认（A 类：侧边栏右键触发）
@@ -77,33 +78,33 @@ export function registerSessionCommands(ctx: ExtensionContext): vscode.Disposabl
     vscode.commands.registerCommand('chatbuddy.exportSession', async (assistantId?: string, sessionId?: string) => {
       const locale = getRuntimeLocale();
       if (!assistantId || !sessionId) {
-        void vscode.window.showInformationMessage(strings().exportSessionSelectHint);
+        void vscodeServices.modal.showConfirm(strings().exportSessionSelectHint, { type: 'info' });
         return;
       }
       const assistant = repository.getAssistantById(assistantId);
       if (!assistant) {
-        void vscode.window.showInformationMessage(strings().noAssistantSelectedBody);
+        void vscodeServices.modal.showConfirm(strings().noAssistantSelectedBody, { type: 'info' });
         return;
       }
       const currentSession = repository.getSessionById(sessionId);
       if (!currentSession || currentSession.assistantId !== assistantId) {
-        void vscode.window.showInformationMessage(strings().noSessionsToExport);
+        void vscodeServices.modal.showConfirm(strings().noSessionsToExport, { type: 'info' });
         return;
       }
-      const formatPick = await vscode.window.showQuickPick(
+      const formatPick = await vscodeServices.modal.showQuickPick(
         [
-          { label: strings().exportFormatJson, format: 'json' as const, extension: 'json' },
-          { label: strings().exportFormatMarkdown, format: 'markdown' as const, extension: 'md' },
-          { label: strings().exportFormatHtml, format: 'html' as const, extension: 'html' }
+          { label: strings().exportFormatJson, value: 'json', extension: 'json' },
+          { label: strings().exportFormatMarkdown, value: 'markdown', extension: 'md' },
+          { label: strings().exportFormatHtml, value: 'html', extension: 'html' }
         ],
         {
           title: strings().exportSessionAction,
-          placeHolder: strings().exportFormatPrompt,
-          ignoreFocusOut: true
+          message: strings().exportFormatPrompt
         }
       );
       if (!formatPick) { return; }
-      const fileName = buildSessionExportFileName(currentSession.title || strings().untitledSession, formatPick.extension);
+      const picked = formatPick as any;
+      const fileName = buildSessionExportFileName(currentSession.title || strings().untitledSession, picked.extension);
       const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri;
       const defaultUri = workspaceRoot
         ? vscode.Uri.joinPath(workspaceRoot, fileName)
@@ -111,22 +112,22 @@ export function registerSessionCommands(ctx: ExtensionContext): vscode.Disposabl
       const saveUri = await vscode.window.showSaveDialog({
         saveLabel: strings().exportSessionAction,
         defaultUri,
-        filters: { [formatPick.extension.toUpperCase()]: [formatPick.extension] }
+        filters: { [picked.extension.toUpperCase()]: [picked.extension] }
       });
       if (!saveUri) { return; }
       try {
         const content = buildSessionExportContent(
-          formatPick.format,
+          picked.value,
           currentSession,
           { id: assistant.id, name: assistant.name },
           locale,
           strings()
         );
         await vscode.workspace.fs.writeFile(saveUri, Buffer.from(content, 'utf8'));
-        void vscode.window.showInformationMessage(formatString(strings().exportSessionDone, { path: saveUri.fsPath }));
+        void vscodeServices.modal.showConfirm(formatString(strings().exportSessionDone, { path: saveUri.fsPath }), { type: 'info' });
       } catch (err) {
         warn('Failed to export session:', err);
-        void vscode.window.showErrorMessage(strings().exportSessionFailed);
+        void vscodeServices.modal.showConfirm(strings().exportSessionFailed, { type: 'error' });
       }
     }),
     vscode.commands.registerCommand('chatbuddy.stopGeneration', () => {
@@ -138,24 +139,27 @@ export function registerSessionCommands(ctx: ExtensionContext): vscode.Disposabl
     vscode.commands.registerCommand('chatbuddy.clearAllSessions', async () => {
       const assistant = repository.getSelectedAssistant();
       if (!assistant || assistant.isDeleted) {
-        void vscode.window.showInformationMessage(strings().noAssistantSelectedBody);
+        void vscodeServices.modal.showConfirm(strings().noAssistantSelectedBody, { type: 'info' });
         return;
       }
       const sessions = repository.getSessionsForAssistant(assistant.id);
       if (!sessions.length) {
-        void vscode.window.showInformationMessage(strings().noSessionsToClear);
+        void vscodeServices.modal.showConfirm(strings().noSessionsToClear, { type: 'info' });
         return;
       }
-      const confirm = await vscode.window.showWarningMessage(
+      const confirm = await vscodeServices.modal.showWarningConfirm(
         formatString(strings().confirmClearAllSessions, { name: assistant.name, count: String(sessions.length) }),
-        { modal: true },
-        strings().clearAllSessionsAction
+        {
+          title: strings().clearAllSessionsAction,
+          confirmLabel: strings().clearAllSessionsAction,
+          cancelLabel: strings().cancelAction
+        }
       );
-      if (confirm !== strings().clearAllSessionsAction) { return; }
+      if (confirm !== 'confirm') { return; }
       const removedCount = repository.clearSessionsForAssistant(assistant.id);
       chatController.openAssistantChat(assistant.id);
       refreshAll();
-      void vscode.window.showInformationMessage(formatString(strings().clearAllSessionsDone, { count: String(removedCount) }));
+      void vscodeServices.modal.showConfirm(formatString(strings().clearAllSessionsDone, { count: String(removedCount) }), { type: 'info' });
     })
   ];
 }

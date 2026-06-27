@@ -634,6 +634,11 @@ export function getChatUiScript(): string {
           renderSigs.composer = composerSig;
         }
         renderToolContinuationModal();
+
+        // 更新会话面板
+        if (window.__sessionPanel) {
+          window.__sessionPanel.render();
+        }
       }
 `;
 }

@@ -12,6 +12,11 @@ export function getChatEventScript(): string {
       }
       window.__chatBuddyListenersAttached = true;
 
+      // 初始化会话面板
+      if (window.__sessionPanel) {
+        window.__sessionPanel.init();
+      }
+
       window.addEventListener('message', (event) => {
         const message = event.data;
         if (!message || !message.type) {

@@ -4,6 +4,8 @@
  * 定义整个扩展使用的所有核心数据类型和接口，
  * 包括助手、会话、消息、Provider 配置、MCP 设置、WebView 消息协议等。
  */
+import type { ModalResult } from './modalTypes';
+
 export type ChatRole = 'system' | 'user' | 'assistant';
 export type RuntimeLocale = 'zh-CN' | 'en';
 export type ChatBuddyLocaleSetting = 'auto' | RuntimeLocale;
@@ -445,6 +447,7 @@ export type WebviewInboundMessage =
   | { type: 'selectSession'; sessionId: string }
   | { type: 'renameSession'; sessionId: string; title: string }
   | { type: 'deleteSession'; sessionId: string; confirmed?: boolean }
+  | { type: 'invokeCommand'; command: string; args?: unknown[] }
   | { type: 'setSessionTempModel'; modelRef: string }
   | { type: 'setSessionTempParams'; params: SessionTempParams }
   | { type: 'clearSessionTempParams' }
@@ -469,7 +472,8 @@ export type WebviewInboundMessage =
   | { type: 'saveAsTemplate'; assistantId: string; name: string; description?: string }
   | { type: 'createAssistantFromTemplate'; templateId: string }
   | { type: 'deleteTemplate'; templateId: string }
-  | { type: 'renameTemplate'; templateId: string; name: string };
+  | { type: 'renameTemplate'; templateId: string; name: string }
+  | { type: 'modalResult'; id: string; result: ModalResult };
 
 export type StreamDeltaPayload = {
   messageId: string;

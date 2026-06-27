@@ -94,6 +94,21 @@ export function getTreeListScript(): string {
       opts.onContextMenu({ kind: 'group', id: group.id, contextValue: group.contextValue }, e.clientX, e.clientY);
     };
     var arrowIcon = group.collapsed ? 'codicon-chevron-right' : 'codicon-chevron-down';
+
+    // 分组名称标签
+    var labelEl = sb.createElement('span', { className: 'tree-group-label', textContent: group.name }, null);
+
+    // 悬停快捷操作按钮
+    var actionsEl = sb.createElement('span', { className: 'tree-group-actions' }, null);
+    if (typeof opts.onGroupActions === 'function') {
+      var actionBtns = opts.onGroupActions(group, labelEl);
+      if (actionBtns && actionBtns.length > 0) {
+        for (var ai = 0; ai < actionBtns.length; ai++) {
+          actionsEl.appendChild(actionBtns[ai]);
+        }
+      }
+    }
+
     return sb.createElement('div', {
       className: 'tree-group' + (group.collapsed ? ' collapsed' : ''),
       dataset: { groupId: group.id, nodeKind: 'group' },
@@ -101,8 +116,8 @@ export function getTreeListScript(): string {
       onContextmenu: ctxHandler
     }, [
       sb.createElement('span', { className: 'tree-group-arrow codicon ' + arrowIcon }, null),
-      sb.createElement('span', { className: 'tree-group-label', textContent: group.name }, null),
-      sb.createElement('span', { className: 'tree-group-actions' }, null)
+      labelEl,
+      actionsEl
     ]);
   }
 
@@ -118,15 +133,38 @@ export function getTreeListScript(): string {
       e.stopPropagation();
       opts.onContextMenu({ kind: 'item', id: item.id, contextValue: item.contextValue }, e.clientX, e.clientY);
     };
-    var children = [];
+
+    // 图标（占两行高度）
+    var iconEl = null;
     if (item.icon) {
-      children.push(sb.createElement('span', { className: 'tree-item-icon codicon codicon-' + item.icon }, null));
+      iconEl = sb.createElement('span', { className: 'tree-item-icon codicon codicon-' + item.icon }, null);
     }
-    children.push(sb.createElement('span', { className: 'tree-item-label', textContent: item.label }, null));
+
+    // 右侧内容区（名称 + 摘要）
+    var labelEl = sb.createElement('span', { className: 'tree-item-label', textContent: item.label }, null);
+    var contentChildren = [];
+    contentChildren.push(labelEl);
     if (item.description) {
-      children.push(sb.createElement('span', { className: 'tree-item-description', textContent: item.description }, null));
+      contentChildren.push(sb.createElement('span', { className: 'tree-item-description', textContent: item.description }, null));
     }
-    children.push(sb.createElement('span', { className: 'tree-item-actions' }, null));
+    var contentDiv = sb.createElement('div', { className: 'tree-item-content' }, contentChildren);
+
+    // 悬停快捷操作按钮
+    var actionsEl = sb.createElement('span', { className: 'tree-item-actions' }, null);
+    if (typeof opts.onLeafActions === 'function') {
+      var actionBtns = opts.onLeafActions(item, labelEl);
+      if (actionBtns && actionBtns.length > 0) {
+        for (var ai = 0; ai < actionBtns.length; ai++) {
+          actionsEl.appendChild(actionBtns[ai]);
+        }
+      }
+    }
+
+    var children = [];
+    if (iconEl) children.push(iconEl);
+    children.push(contentDiv);
+    children.push(actionsEl);
+
     return sb.createElement('div', {
       className: 'tree-item' + (item.id === selectedId || item.selected ? ' selected' : ''),
       title: item.tooltip || '',
@@ -137,9 +175,65 @@ export function getTreeListScript(): string {
     }, children);
   }
 
-  // 暴露 renderTreeList 到 __sb 命名空间
+  /**
+   * 启动内联编辑。
+   * labelEl: 原始标签元素
+   * originalValue: 原始值
+   * onSave: 保存回调（新值）
+   */
+  function startInlineEdit(labelEl, originalValue, onSave) {
+    var parent = labelEl.parentNode;
+    if (!parent) return;
+
+    // 创建输入框
+    var input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'inline-edit-input';
+    input.value = originalValue;
+    input.style.width = Math.max(labelEl.offsetWidth, 60) + 'px';
+
+    // 替换标签为输入框
+    parent.replaceChild(input, labelEl);
+    input.focus();
+    input.select();
+
+    // 保存函数
+    function save() {
+      var newValue = input.value.trim();
+      if (newValue && newValue !== originalValue) {
+        onSave(newValue);
+      }
+      // 恢复标签
+      parent.replaceChild(labelEl, input);
+      labelEl.textContent = newValue || originalValue;
+    }
+
+    // 取消函数
+    function cancel() {
+      parent.replaceChild(labelEl, input);
+    }
+
+    // Enter 保存
+    input.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        save();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        cancel();
+      }
+    });
+
+    // 失焦保存
+    input.addEventListener('blur', function () {
+      save();
+    });
+  }
+
+  // 暴露 startInlineEdit 到 __sb 命名空间
   if (window.__sb) {
     window.__sb.renderTreeList = renderTreeList;
+    window.__sb.startInlineEdit = startInlineEdit;
   }
 })();`;
 }

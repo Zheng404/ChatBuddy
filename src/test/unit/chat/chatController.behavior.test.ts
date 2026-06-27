@@ -4,6 +4,7 @@ import * as vscode from 'vscode';
 
 import { ChatController } from '../../../chatbuddy/chatController';
 import { AssistantProfile, ChatBuddySettings } from '../../../chatbuddy/types';
+import type { VscodeServices } from '../../../chatbuddy/vscodeServices';
 
 type Disposable = { dispose: () => void };
 
@@ -25,6 +26,21 @@ type FakePanel = {
   reveal: (column: unknown) => void;
   dispose: () => void;
 };
+
+function makeVscodeServices(): VscodeServices {
+  return {
+    env: { language: 'en' },
+    window: {
+      showWarningMessage: () => Promise.resolve(undefined),
+      showOpenDialog: () => Promise.resolve(undefined)
+    },
+    workspace: {
+      fs: {
+        readFile: () => Promise.resolve(new Uint8Array())
+      }
+    }
+  } as any;
+}
 
 function createAssistant(id: string, name: string): AssistantProfile {
   const now = Date.now();
@@ -151,7 +167,8 @@ test('openAssistantChat reuses single-tab panel', () => {
       repository as unknown as ConstructorParameters<typeof ChatController>[0],
       {} as ConstructorParameters<typeof ChatController>[1],
       {} as ConstructorParameters<typeof ChatController>[2],
-      vscode.Uri.file('/tmp/chatbuddy-test')
+      vscode.Uri.file('/tmp/chatbuddy-test'),
+      makeVscodeServices()
     );
     const controllerProxy = controller as unknown as {
       ensureSession: (assistantId: string) => void;
@@ -208,7 +225,8 @@ test('openAssistantChat creates separate panels in multi-tab mode', () => {
       repository as unknown as ConstructorParameters<typeof ChatController>[0],
       {} as ConstructorParameters<typeof ChatController>[1],
       {} as ConstructorParameters<typeof ChatController>[2],
-      vscode.Uri.file('/tmp/chatbuddy-test')
+      vscode.Uri.file('/tmp/chatbuddy-test'),
+      makeVscodeServices()
     );
     const controllerProxy = controller as unknown as {
       ensureSession: (assistantId: string) => void;
@@ -248,12 +266,13 @@ test('stream state post scheduling is throttled and flush posts immediately', as
     getVersion: () => 0
   };
 
-  const controller = new ChatController(
-    repository as unknown as ConstructorParameters<typeof ChatController>[0],
-    {} as ConstructorParameters<typeof ChatController>[1],
-    {} as ConstructorParameters<typeof ChatController>[2],
-    vscode.Uri.file('/tmp/chatbuddy-test')
-  );
+    const controller = new ChatController(
+      repository as unknown as ConstructorParameters<typeof ChatController>[0],
+      {} as ConstructorParameters<typeof ChatController>[1],
+      {} as ConstructorParameters<typeof ChatController>[2],
+      vscode.Uri.file('/tmp/chatbuddy-test'),
+      makeVscodeServices()
+    );
   const panel = createFakePanel();
   let postStateCount = 0;
   const controllerProxy = controller as unknown as {

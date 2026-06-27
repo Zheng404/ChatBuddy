@@ -46,6 +46,8 @@ export function getSearchBoxScript(): string {
     if (!container) { return null; }
 
     var box = sb.createElement('div', { className: 'search-box' }, null);
+    // 左侧搜索图标（纯装饰，不响应点击）
+    var searchIcon = sb.createElement('i', { className: 'search-icon codicon codicon-search' }, null);
     var input = sb.createElement('input', {
       type: 'text',
       className: 'search-input',
@@ -75,6 +77,7 @@ export function getSearchBoxScript(): string {
       sb.post({ type: 'search', keyword: '' });
     });
 
+    box.appendChild(searchIcon);
     box.appendChild(input);
     box.appendChild(clearBtn);
     container.appendChild(box);

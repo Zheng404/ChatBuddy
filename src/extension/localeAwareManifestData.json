@@ -17,14 +17,6 @@
       }
     },
     {
-      "command": "chatbuddy.searchAssistants",
-      "icon": "$(search)",
-      "titles": {
-        "en": "Search Assistants",
-        "zh-CN": "搜索助手"
-      }
-    },
-    {
       "command": "chatbuddy.collapseAllAssistants",
       "icon": "$(collapse-all)",
       "titles": {
@@ -33,35 +25,11 @@
       }
     },
     {
-      "command": "chatbuddy.createSession",
-      "icon": "$(add)",
+      "command": "chatbuddy.expandAllAssistants",
+      "icon": "$(expand-all)",
       "titles": {
-        "en": "New Session",
-        "zh-CN": "新建会话"
-      }
-    },
-    {
-      "command": "chatbuddy.clearAllSessions",
-      "icon": "$(clear-all)",
-      "titles": {
-        "en": "Clear All Sessions",
-        "zh-CN": "清空全部会话"
-      }
-    },
-    {
-      "command": "chatbuddy.searchSessions",
-      "icon": "$(search)",
-      "titles": {
-        "en": "Search Sessions",
-        "zh-CN": "搜索会话"
-      }
-    },
-    {
-      "command": "chatbuddy.emptyRecycleBin",
-      "icon": "$(trash)",
-      "titles": {
-        "en": "Empty Recycle Bin",
-        "zh-CN": "清空回收站"
+        "en": "Expand All",
+        "zh-CN": "全部展开"
       }
     },
     {
@@ -152,49 +120,55 @@
         "en": "Ask AI",
         "zh-CN": "问 AI"
       }
+    },
+    {
+      "command": "chatbuddy.toggleRecycleBin",
+      "icon": "$(trash)",
+      "titles": {
+        "en": "Toggle Recycle Bin",
+        "zh-CN": "切换回收站"
+      }
+    },
+    {
+      "command": "chatbuddy.openSettings",
+      "icon": "$(settings-gear)",
+      "titles": {
+        "en": "Settings",
+        "zh-CN": "设置"
+      }
     }
   ],
   "menus": {
     "view/title": [
       {
         "command": "chatbuddy.createAssistant",
-        "when": "view == chatbuddy.assistantsView",
+        "when": "view == chatbuddy.assistantsView && !chatbuddy.isRecycleBinMode",
         "group": "navigation@1"
       },
       {
         "command": "chatbuddy.createGroup",
-        "when": "view == chatbuddy.assistantsView",
+        "when": "view == chatbuddy.assistantsView && !chatbuddy.isRecycleBinMode",
         "group": "navigation@2"
-      },
-      {
-        "command": "chatbuddy.searchAssistants",
-        "when": "view == chatbuddy.assistantsView",
-        "group": "navigation@3"
       },
       {
         "command": "chatbuddy.collapseAllAssistants",
         "when": "view == chatbuddy.assistantsView",
-        "group": "navigation@4"
-      },
-      {
-        "command": "chatbuddy.createSession",
-        "when": "view == chatbuddy.sessionsView",
-        "group": "navigation@1"
-      },
-      {
-        "command": "chatbuddy.clearAllSessions",
-        "when": "view == chatbuddy.sessionsView",
-        "group": "navigation@2"
-      },
-      {
-        "command": "chatbuddy.searchSessions",
-        "when": "view == chatbuddy.sessionsView",
         "group": "navigation@3"
       },
       {
-        "command": "chatbuddy.emptyRecycleBin",
-        "when": "view == chatbuddy.recycleBinView",
-        "group": "navigation@1"
+        "command": "chatbuddy.expandAllAssistants",
+        "when": "view == chatbuddy.assistantsView",
+        "group": "navigation@3.1"
+      },
+      {
+        "command": "chatbuddy.toggleRecycleBin",
+        "when": "view == chatbuddy.assistantsView",
+        "group": "navigation@4"
+      },
+      {
+        "command": "chatbuddy.openSettings",
+        "when": "view == chatbuddy.assistantsView",
+        "group": "navigation@5"
       }
     ],
     "view/item/context": [],

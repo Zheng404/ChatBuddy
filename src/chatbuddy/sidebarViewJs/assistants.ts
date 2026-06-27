@@ -155,18 +155,37 @@ export function getAssistantsScript(): string {
     }
   }
 
+  /** 更新回收站模式提示 */
+  function updateRecycleBinBanner(state) {
+    var existingBanner = root.querySelector('.recycle-bin-banner');
+    if (state.mode === 'recycle') {
+      if (!existingBanner) {
+        var banner = sb.createElement('div', { className: 'recycle-bin-banner' }, null);
+        var icon = sb.createElement('span', { className: 'codicon codicon-trash' }, null);
+        var text = sb.createElement('span', {}, null);
+        text.textContent = (state.strings && state.strings.recycleBinMode) || 'Recycle Bin';
+        banner.appendChild(icon);
+        banner.appendChild(text);
+        root.insertBefore(banner, root.firstChild);
+      }
+    } else {
+      if (existingBanner) {
+        existingBanner.remove();
+      }
+    }
+  }
+
   /** 全量渲染 */
   function render(state) {
     lastState = state;
     ensureLayout(state);
+    updateRecycleBinBanner(state);
     if (!listEl) { return; }
 
-    // 构造 groups（recycle 模式为空数组，平铺展示）
-    var groups = state.mode === 'main'
-      ? (state.groups || []).map(function (g) {
-          return { id: g.id, name: g.displayName, collapsed: g.collapsed, contextValue: g.contextValue };
-        })
-      : [];
+    // 构造 groups（main 和 recycle 模式都显示分组）
+    var groups = (state.groups || []).map(function (g) {
+      return { id: g.id, name: g.displayName, collapsed: g.collapsed, contextValue: g.contextValue };
+    });
 
     // 构造 items（平面列表，renderTreeList 会按 groupId 归入各分组）
     var items = (state.assistants || []).map(function (a) {
@@ -201,6 +220,145 @@ export function getAssistantsScript(): string {
         if (menuItems.length > 0) {
           sb.showContextMenu(menuItems, x, y);
         }
+      },
+      onLeafActions: function (item, labelEl) {
+        var a = findAssistant(item.id);
+        if (!a) { return []; }
+        var s = (lastState && lastState.strings) || {};
+        var btns = [];
+
+        if (a.contextValue === 'chatbuddy.assistant.deleted') {
+          // 已删除助手：恢复 / 永久删除
+          var restoreBtn = sb.createElement('button', {
+            className: 'icon-button',
+            title: s.restoreAssistant || 'Restore',
+            'aria-label': s.restoreAssistant || 'Restore'
+          }, null);
+          restoreBtn.appendChild(sb.createElement('span', { className: 'codicon codicon-history' }, null));
+          restoreBtn.addEventListener('click', function (e) {
+            e.stopPropagation();
+            sb.post({ type: 'invokeCommand', command: 'chatbuddy.restoreAssistant', args: [a.id] });
+          });
+          btns.push(restoreBtn);
+
+          var hardDeleteBtn = sb.createElement('button', {
+            className: 'icon-button icon-button-danger',
+            title: s.hardDeleteAssistant || 'Delete Permanently',
+            'aria-label': s.hardDeleteAssistant || 'Delete Permanently'
+          }, null);
+          hardDeleteBtn.appendChild(sb.createElement('span', { className: 'codicon codicon-trash' }, null));
+          hardDeleteBtn.addEventListener('click', function (e) {
+            e.stopPropagation();
+            if (sb.openDangerModal) {
+              void sb.openDangerModal({
+                message: (s.confirmHardDeleteAssistant || 'Delete "{name}" permanently?').replace('{name}', a.name || a.id),
+                actionLabel: s.hardDeleteAction || 'Delete',
+                cancelLabel: s.cancelAction || 'Cancel'
+              }).then(function (ok) {
+                if (ok) {
+                  sb.post({ type: 'invokeCommand', command: 'chatbuddy.hardDeleteAssistant', args: [a.id] });
+                }
+              });
+            }
+          });
+          btns.push(hardDeleteBtn);
+        } else {
+          // 活跃/置顶助手：置顶/取消置顶 / 编辑 / 删除
+          if (a.contextValue === 'chatbuddy.assistant.pinned') {
+            var unpinBtn = sb.createElement('button', {
+              className: 'icon-button',
+              title: s.unpinAssistant || 'Unpin',
+              'aria-label': s.unpinAssistant || 'Unpin'
+            }, null);
+            unpinBtn.appendChild(sb.createElement('span', { className: 'codicon codicon-pinned' }, null));
+            unpinBtn.addEventListener('click', function (e) {
+              e.stopPropagation();
+              sb.post({ type: 'invokeCommand', command: 'chatbuddy.unpinAssistant', args: [a.id] });
+            });
+            btns.push(unpinBtn);
+          } else {
+            var pinBtn = sb.createElement('button', {
+              className: 'icon-button',
+              title: s.pinAssistant || 'Pin',
+              'aria-label': s.pinAssistant || 'Pin'
+            }, null);
+            pinBtn.appendChild(sb.createElement('span', { className: 'codicon codicon-pin' }, null));
+            pinBtn.addEventListener('click', function (e) {
+              e.stopPropagation();
+              sb.post({ type: 'invokeCommand', command: 'chatbuddy.pinAssistant', args: [a.id] });
+            });
+            btns.push(pinBtn);
+          }
+
+          var editBtn = sb.createElement('button', {
+            className: 'icon-button',
+            title: s.editAssistant || 'Edit',
+            'aria-label': s.editAssistant || 'Edit'
+          }, null);
+          editBtn.appendChild(sb.createElement('span', { className: 'codicon codicon-edit' }, null));
+          editBtn.addEventListener('click', function (e) {
+            e.stopPropagation();
+            sb.post({ type: 'invokeCommand', command: 'chatbuddy.editAssistant', args: [a.id] });
+          });
+          btns.push(editBtn);
+
+          var deleteBtn = sb.createElement('button', {
+            className: 'icon-button icon-button-danger',
+            title: s.deleteAssistant || 'Delete',
+            'aria-label': s.deleteAssistant || 'Delete'
+          }, null);
+          deleteBtn.appendChild(sb.createElement('span', { className: 'codicon codicon-trash' }, null));
+          deleteBtn.addEventListener('click', function (e) {
+            e.stopPropagation();
+            if (sb.openDangerModal) {
+              void sb.openDangerModal({
+                message: (s.confirmDeleteAssistant || 'Delete "{name}"?').replace('{name}', a.name || a.id),
+                actionLabel: s.deleteAction || 'Delete',
+                cancelLabel: s.cancelAction || 'Cancel'
+              }).then(function (ok) {
+                if (ok) {
+                  sb.post({ type: 'invokeCommand', command: 'chatbuddy.softDeleteAssistant', args: [a.id] });
+                }
+              });
+            }
+          });
+          btns.push(deleteBtn);
+        }
+
+        return btns;
+      },
+      onGroupActions: function (group, labelEl) {
+        var g = findGroup(group.id);
+        if (!g) { return []; }
+        var s = (lastState && lastState.strings) || {};
+        var btns = [];
+
+        // 回收站模式不显示重命名按钮
+        if (lastState && lastState.mode === 'recycle') {
+          return btns;
+        }
+
+        // 重命名按钮 - 内联编辑
+        var renameBtn = sb.createElement('button', {
+          className: 'icon-button',
+          title: s.rename || 'Rename',
+          'aria-label': s.rename || 'Rename'
+        }, null);
+        renameBtn.appendChild(sb.createElement('span', { className: 'codicon codicon-edit' }, null));
+        renameBtn.addEventListener('click', function (e) {
+          e.stopPropagation();
+          // 内联编辑
+          if (labelEl && sb.startInlineEdit) {
+            sb.startInlineEdit(labelEl, g.name, function (newName) {
+              if (newName && newName !== g.name) {
+                sb.post({ type: 'invokeCommand', command: 'chatbuddy.renameGroup', args: [g.id, newName] });
+              }
+            });
+          }
+        });
+        btns.push(renameBtn);
+
+        return btns;
       }
     });
   }
@@ -217,7 +375,15 @@ export function getAssistantsScript(): string {
       return;
     }
     if (msg.type === 'focusSearch' && searchControls) {
-      try { searchControls.input.focus(); } catch (e) { /* 忽略 focus 异常 */ }
+      try {
+        searchControls.input.focus();
+        // 高亮搜索框，提供视觉反馈
+        var searchBox = searchControls.input.parentElement;
+        if (searchBox && searchBox.classList.contains('search-box')) {
+          searchBox.classList.add('search-box-focused');
+          setTimeout(function () { searchBox.classList.remove('search-box-focused'); }, 600);
+        }
+      } catch (e) { /* 忽略 focus 异常 */ }
       return;
     }
     if (msg.type === 'scrollTo' && msg.id) {

@@ -11,10 +11,10 @@ import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import type { ExtensionContext } from 'vscode';
 
 import { ChatStateRepository } from '../../../chatbuddy/stateRepository';
 import type { ChatBuddySettings, ProviderProfile } from '../../../chatbuddy/types';
+import type { VscodeServices } from '../../../chatbuddy/vscodeServices';
 
 // ── Helpers ──────────────────────────────────────────────────────────────
 
@@ -31,11 +31,15 @@ function makeProvider(id: string, apiKey: string): ProviderProfile {
   };
 }
 
-function makeContext(tmpDir: string): ExtensionContext {
+function makeContext(tmpDir: string) {
   return {
     globalStorageUri: {
-      fsPath: tmpDir,
+      scheme: 'file',
+      authority: '',
       path: tmpDir,
+      query: '',
+      fragment: '',
+      fsPath: tmpDir,
       toString: () => tmpDir
     },
     globalState: {
@@ -43,11 +47,20 @@ function makeContext(tmpDir: string): ExtensionContext {
       update: () => Promise.resolve(),
       keys: () => []
     }
-  } as unknown as ExtensionContext;
+  };
+}
+
+function makeVscodeServices(): VscodeServices {
+  return {
+    env: { language: 'en' },
+    window: {
+      showWarningMessage: () => Promise.resolve(undefined)
+    }
+  } as any;
 }
 
 async function createRepo(tmpDir: string): Promise<ChatStateRepository> {
-  const repo = new ChatStateRepository(makeContext(tmpDir));
+  const repo = new ChatStateRepository(makeContext(tmpDir), makeVscodeServices());
   await repo.initialize();
   return repo;
 }

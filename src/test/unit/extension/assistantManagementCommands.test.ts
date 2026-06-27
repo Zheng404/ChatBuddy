@@ -73,22 +73,20 @@ function createMockContext(overrides: Partial<ExtensionContext> = {}): Extension
         clearSearch: () => undefined,
         collapseAll: () => undefined,
         focusSearch: () => undefined,
-        scrollToAssistant: () => undefined
-      },
-      recycleBinViewProvider: {
-        clearSearch: () => undefined,
-        collapseAll: () => undefined,
-        focusSearch: () => undefined,
-        scrollToAssistant: () => undefined
-      },
-      sessionsViewProvider: {
-        clearSearch: () => undefined,
-        focusSearch: () => undefined,
-        scrollToSession: () => undefined,
-        postState: () => undefined,
-        buildState: () => undefined
+        scrollToAssistant: () => undefined,
+        toggleRecycleBin: () => undefined,
+        isRecycleBinMode: () => false
       }
     } as unknown as ExtensionContext['sidebarViewProviders'],
+    vscodeServices: {
+      modal: {
+        showConfirm: async () => undefined,
+        showWarningConfirm: async () => undefined,
+        showInput: async () => undefined,
+        showQuickPick: async () => undefined,
+        showModal: async () => ({ button: 'close', closed: true })
+      }
+    } as unknown as ExtensionContext['vscodeServices'],
     refreshAll: () => undefined,
     getRuntimeLocale: () => 'en',
     getRuntimeStrings: () => ({

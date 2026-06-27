@@ -14,11 +14,13 @@ import { OpenAICompatibleClient } from '../chatbuddy/providerClient';
 import { ChatStateRepository } from '../chatbuddy/stateRepository';
 import { ChatBuddySettings } from '../chatbuddy/types';
 import { DataActionResult, PanelControllers, ActivationSidebarViewProviders } from './activationTypes';
+import type { VscodeServices } from '../chatbuddy/vscodeServices';
 
 export function createPanelControllers(args: {
   repository: ChatStateRepository;
   providerClient: OpenAICompatibleClient;
   mcpRuntime: McpRuntime;
+  vscodeServices: VscodeServices;
   chatController: ChatController;
   sidebarViewProviders: ActivationSidebarViewProviders;
   applySettingsAndRefresh: (settings: ChatBuddySettings) => void;
@@ -35,6 +37,7 @@ export function createPanelControllers(args: {
     repository,
     providerClient,
     mcpRuntime,
+    vscodeServices,
     chatController,
     sidebarViewProviders,
     applySettingsAndRefresh,
@@ -52,6 +55,7 @@ export function createPanelControllers(args: {
     repository,
     providerClient,
     mcpRuntime,
+    vscodeServices,
     applySettingsAndRefresh,
     handleResetData,
     handleExportData,
@@ -80,7 +84,8 @@ export function createPanelControllers(args: {
       // 通知 assistants webview 滚动到新建助手（替代原 TreeView.reveal）
       sidebarViewProviders.assistantsViewProvider.scrollToAssistant(created.id);
       return created.id;
-    }
+    },
+    vscodeServices
   );
 
   return {

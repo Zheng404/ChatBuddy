@@ -16,6 +16,7 @@ export function registerAssistantTreeCommands(ctx: ExtensionContext): vscode.Dis
     repository,
     assistantEditorPanelController,
     sidebarViewProviders,
+    vscodeServices,
     refreshAll,
     getRuntimeStrings
   } = ctx;
@@ -23,72 +24,73 @@ export function registerAssistantTreeCommands(ctx: ExtensionContext): vscode.Dis
 
   return [
     vscode.commands.registerCommand('chatbuddy.createAssistant', async () => {
-      const choice = await vscode.window.showQuickPick(
+      const choice = await vscodeServices.modal.showQuickPick(
         [
           { label: strings().createAssistantChoiceFromTemplate, value: 'template' },
           { label: strings().createAssistantChoiceNew, value: 'new' }
         ],
         {
           title: strings().createAssistantChoiceTitle,
-          ignoreFocusOut: true
+          targetView: 'chatbuddy.assistantsView'
         }
       );
       if (!choice) { return; }
-      if (choice.value === 'new') {
+      if ((choice as any).value === 'new') {
         assistantEditorPanelController.openCreateAssistantEditor();
         return;
       }
       const templates = repository.getTemplates();
       if (!templates.length) {
-        void vscode.window.showInformationMessage(strings().noTemplatesAvailable);
+        void vscodeServices.modal.showConfirm(strings().noTemplatesAvailable, { type: 'info', targetView: 'chatbuddy.assistantsView' });
         return;
       }
-      const picked = await vscode.window.showQuickPick(
+      const picked = await vscodeServices.modal.showQuickPick(
         templates.map((t) => ({
           label: t.name,
           description: t.description || '',
-          templateId: t.id
+          value: t.id
         })),
         {
-          placeHolder: strings().templatePickerPlaceholder,
-          ignoreFocusOut: true
+          title: strings().templatePickerPlaceholder,
+          targetView: 'chatbuddy.assistantsView'
         }
       );
       if (!picked) { return; }
-      const created = repository.createAssistantFromTemplate(picked.templateId);
+      const created = repository.createAssistantFromTemplate((picked as any).value);
       if (!created) { return; }
       refreshAll();
       assistantEditorPanelController.openAssistantEditor(created.id);
-      void vscode.window.showInformationMessage(formatString(strings().templateCreatedAssistant, { name: created.name }));
+      void vscodeServices.modal.showConfirm(formatString(strings().templateCreatedAssistant, { name: created.name }), { type: 'info', targetView: 'chatbuddy.assistantsView' });
     }),
     vscode.commands.registerCommand('chatbuddy.createAssistantFromTemplate', async () => {
       const templates = repository.getTemplates();
       if (!templates.length) {
-        void vscode.window.showInformationMessage(strings().noTemplatesAvailable);
+        void vscodeServices.modal.showConfirm(strings().noTemplatesAvailable, { type: 'info', targetView: 'chatbuddy.assistantsView' });
         return;
       }
-      const picked = await vscode.window.showQuickPick(
+      const picked = await vscodeServices.modal.showQuickPick(
         templates.map((t) => ({
           label: t.name,
           description: t.description || '',
-          templateId: t.id
+          value: t.id
         })),
         {
-          placeHolder: strings().templatePickerPlaceholder,
-          ignoreFocusOut: true
+          title: strings().templatePickerPlaceholder,
+          targetView: 'chatbuddy.assistantsView'
         }
       );
       if (!picked) { return; }
-      const created = repository.createAssistantFromTemplate(picked.templateId);
+      const created = repository.createAssistantFromTemplate((picked as any).value);
       if (!created) { return; }
       refreshAll();
       assistantEditorPanelController.openAssistantEditor(created.id);
-      void vscode.window.showInformationMessage(formatString(strings().templateCreatedAssistant, { name: created.name }));
+      void vscodeServices.modal.showConfirm(formatString(strings().templateCreatedAssistant, { name: created.name }), { type: 'info', targetView: 'chatbuddy.assistantsView' });
     }),
     vscode.commands.registerCommand('chatbuddy.createGroup', async () => {
-      const name = await vscode.window.showInputBox({
-        prompt: strings().createGroupPrompt,
-        ignoreFocusOut: true
+      const name = await vscodeServices.modal.showInput({
+        title: strings().createGroupPrompt,
+        label: strings().createGroupPrompt,
+        targetView: 'chatbuddy.assistantsView'
       });
       if (!name?.trim()) { return; }
       repository.createGroup(name.trim());
@@ -102,25 +104,42 @@ export function registerAssistantTreeCommands(ctx: ExtensionContext): vscode.Dis
       sidebarViewProviders.assistantsViewProvider.collapseAll();
       refreshAll();
     }),
+    vscode.commands.registerCommand('chatbuddy.expandAllAssistants', () => {
+      sidebarViewProviders.assistantsViewProvider.expandAll();
+      refreshAll();
+    }),
     vscode.commands.registerCommand('chatbuddy.clearAssistantSearch', () => {
       sidebarViewProviders.assistantsViewProvider.clearSearch();
     }),
-    vscode.commands.registerCommand('chatbuddy.renameGroup', async (groupId?: string) => {
+    vscode.commands.registerCommand('chatbuddy.toggleRecycleBin', () => {
+      sidebarViewProviders.assistantsViewProvider.toggleRecycleBin();
+    }),
+    vscode.commands.registerCommand('chatbuddy.renameGroup', async (groupId?: string, newName?: string) => {
       if (!groupId) { return; }
       if (groupId === DELETED_GROUP_ID) {
-        void vscode.window.showWarningMessage(strings().groupRenameBlocked);
+        void vscodeServices.modal.showConfirm(strings().groupRenameBlocked, { type: 'warning', targetView: 'chatbuddy.assistantsView' });
         return;
       }
       const group = repository.getGroups().find((g) => g.id === groupId);
       if (!group) { return; }
-      const name = await vscode.window.showInputBox({
-        prompt: strings().renameGroupPrompt,
-        value:
+
+      // 如果传入了新名称，直接使用（来自内联编辑）
+      if (newName?.trim()) {
+        repository.renameGroup(group.id, newName.trim());
+        refreshAll();
+        return;
+      }
+
+      // 否则弹出输入框（兼容其他调用方式）
+      const name = await vscodeServices.modal.showInput({
+        title: strings().renameGroupPrompt,
+        label: strings().renameGroupPrompt,
+        defaultValue:
           group.id === DEFAULT_GROUP_ID &&
           (!group.name.trim() || (group.updatedAt === group.createdAt && isLegacyDefaultGroupName(group.name)))
             ? strings().defaultGroupName
             : group.name,
-        ignoreFocusOut: true
+        targetView: 'chatbuddy.assistantsView'
       });
       if (!name?.trim()) { return; }
       repository.renameGroup(group.id, name.trim());
@@ -129,7 +148,7 @@ export function registerAssistantTreeCommands(ctx: ExtensionContext): vscode.Dis
     vscode.commands.registerCommand('chatbuddy.deleteGroup', async (groupId?: string) => {
       if (!groupId) { return; }
       if (groupId === DEFAULT_GROUP_ID || groupId === DELETED_GROUP_ID) {
-        void vscode.window.showWarningMessage(strings().groupDeleteBlocked);
+        void vscodeServices.modal.showConfirm(strings().groupDeleteBlocked, { type: 'warning', targetView: 'chatbuddy.assistantsView' });
         return;
       }
       // 前端 webview 已通过 Danger Modal 确认（A 类：侧边栏右键触发）

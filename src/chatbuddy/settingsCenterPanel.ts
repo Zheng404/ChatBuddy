@@ -40,6 +40,7 @@ import type {
 import { normalizeSection, toModelRef } from './settingsTypes';
 import { getSettingsCenterHtml } from './settingsHtmlGenerator';
 import { handleSettingsMessage, type SettingsMessageHandlerDeps } from './settingsMessageHandler';
+import type { VscodeServices } from './vscodeServices';
 
 export type { SettingsCenterSection } from './settingsTypes';
 
@@ -67,6 +68,7 @@ export class SettingsCenterPanelController {
     private readonly repository: ChatStateRepository,
     private readonly providerClient: OpenAICompatibleClient,
     private readonly mcpRuntime: McpRuntime,
+    private readonly vscodeServices: VscodeServices,
     private readonly onSave: (settings: ChatBuddySettings) => void,
     private readonly onReset: () => Promise<boolean> | boolean,
     private readonly onExportData: () => Promise<SettingsActionResult | undefined> | SettingsActionResult | undefined,
@@ -79,6 +81,7 @@ export class SettingsCenterPanelController {
       repository: this.repository,
       providerClient: this.providerClient,
       mcpRuntime: this.mcpRuntime,
+      vscodeServices: this.vscodeServices,
       onSave: this.onSave,
       onReset: this.onReset,
       onExportData: this.onExportData,

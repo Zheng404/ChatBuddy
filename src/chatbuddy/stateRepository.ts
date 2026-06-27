@@ -8,7 +8,6 @@
  * 状态读取带版本缓存，避免不必要的深拷贝。
  * 所有变更通过 `bump()` 递增版本号触发刷新。
  */
-import * as vscode from 'vscode';
 
 import { COMPASS_LAYOUT_VERSION, persistedStateLiteToStructuredStateDocument, structuredStateDocumentToPersistedStateLite } from './compassStorage';
 import { cloneDefaultModels, getProviderModelOptions, resolveModelOption } from './modelCatalog';
@@ -41,6 +40,20 @@ import {
 import { StatePersistenceService } from './stateRepositoryPersistenceService';
 import { SessionStateService } from './stateRepositorySessionService';
 import { hasValidCompassState, hasCompassData } from './compassStorage/io';
+import type { Uri, Memento } from './abstractions/vscode';
+import type { VscodeServices } from './vscodeServices';
+
+/**
+ * 存储上下文接口。
+ *
+ * 替代 vscode.ExtensionContext，只暴露 stateRepository 需要的功能。
+ */
+export interface StorageContext {
+  /** 全局存储 URI */
+  readonly globalStorageUri: Uri;
+  /** 全局状态存储（用于迁移标记等） */
+  readonly globalState: Memento;
+}
 
 const BACKUP_SCHEMA = 'chatbuddy.backup.compass';
 const BACKUP_VERSION = 2;
@@ -145,7 +158,8 @@ export class ChatStateRepository {
     getSelectedSessionIds: () => this.getUiSelectedSessionIds(),
     setSelectedSessionIds: (ids) => this.setUiSelectedSessionIds(ids),
     getSessionPanelCollapsed: () => this.getUiSessionPanelCollapsed(),
-    setSessionPanelCollapsed: (collapsed) => this.setUiSessionPanelCollapsed(collapsed)
+    setSessionPanelCollapsed: (collapsed) => this.setUiSessionPanelCollapsed(collapsed),
+    getLanguage: () => this.vscodeServices.env.language
   });
   private readonly persistenceService = new StatePersistenceService({
     storage: this.storage,
@@ -159,7 +173,9 @@ export class ChatStateRepository {
     setProviderApiKeys: (providerApiKeys) => {
       this.providerApiKeys = providerApiKeys;
     },
-    bumpVersion: () => this.bump()
+    bumpVersion: () => this.bump(),
+    getLanguage: () => this.vscodeServices.env.language,
+    showWarningMessage: (message) => this.vscodeServices.window.showWarningMessage(message)
   });
 
   private bump(): void {
@@ -172,7 +188,10 @@ export class ChatStateRepository {
     });
   }
 
-  constructor(private readonly context: vscode.ExtensionContext) {
+  constructor(
+    private readonly context: StorageContext,
+    private readonly vscodeServices: VscodeServices
+  ) {
     this.state = createInitialState();
   }
 
