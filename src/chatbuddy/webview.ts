@@ -7,6 +7,7 @@ import { getChatScript } from './webviewChatScript';
 import { MODAL_CSS } from './webviewModalCss';
 import { MODAL_HTML } from './webviewModalHtml';
 import { MODAL_SCRIPT } from './webviewModalScript';
+import { CUSTOM_SELECT_SCRIPT } from './customSelectScript';
 
 /**
  * Assembles and returns the full HTML document for the chat webview panel.
@@ -51,6 +52,9 @@ export function getChatWebviewHtml(webview: vscode.Webview, extensionUri: vscode
       }
     </script>
     ${getChatScript({ nonce, katexCssUri: String(katexCssUri), katexJsUri: String(katexJsUri), mermaidEsmUri: String(mermaidEsmUri) })}
+    <script nonce="${nonce}">
+      ${CUSTOM_SELECT_SCRIPT}
+    </script>
     <script nonce="${nonce}">
       ${MODAL_SCRIPT}
     </script>

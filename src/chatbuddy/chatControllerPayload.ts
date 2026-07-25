@@ -49,6 +49,29 @@ export function syncSessionScopedState(args: {
   lastSelectedSessionIdByAssistant[assistantId] = selectedSessionId;
 }
 
+/**
+ * 将会话级临时参数（temperature/topP/maxTokens/presencePenalty/frequencyPenalty）
+ * 条件合并到 ProviderConfig。未设置的字段保持原值。
+ * 主模型（resolveEffectiveProviderConfig）与备用模型（buildFailoverChain）共用，
+ * 确保两处合并逻辑永远一致（DRY）。
+ */
+export function applySessionTempParams(
+  config: ResolvedProviderConfig['config'],
+  tempParams?: SessionTempParams
+): ResolvedProviderConfig['config'] {
+  if (!tempParams) {
+    return config;
+  }
+  return {
+    ...config,
+    ...(tempParams.temperature !== undefined && { temperature: tempParams.temperature }),
+    ...(tempParams.topP !== undefined && { topP: tempParams.topP }),
+    ...(tempParams.maxTokens !== undefined && { maxTokens: tempParams.maxTokens }),
+    ...(tempParams.presencePenalty !== undefined && { presencePenalty: tempParams.presencePenalty }),
+    ...(tempParams.frequencyPenalty !== undefined && { frequencyPenalty: tempParams.frequencyPenalty })
+  };
+}
+
 export function resolveEffectiveProviderConfig(args: {
   settings: ChatBuddySettings;
   assistant: AssistantProfile;
@@ -72,18 +95,8 @@ export function resolveEffectiveProviderConfig(args: {
   const resolved = parsedTemp
     ? resolveModelBindingConfig(settings, parsedTemp, baseFallback)
     : resolveProviderConfig(settings, assistant);
-  if (!tempParams) {
-    return resolved;
-  }
   return {
-    config: {
-      ...resolved.config,
-      ...(tempParams.temperature !== undefined && { temperature: tempParams.temperature }),
-      ...(tempParams.topP !== undefined && { topP: tempParams.topP }),
-      ...(tempParams.maxTokens !== undefined && { maxTokens: tempParams.maxTokens }),
-      ...(tempParams.presencePenalty !== undefined && { presencePenalty: tempParams.presencePenalty }),
-      ...(tempParams.frequencyPenalty !== undefined && { frequencyPenalty: tempParams.frequencyPenalty }),
-    },
+    config: applySessionTempParams(resolved.config, tempParams),
     meta: resolved.meta,
   };
 }

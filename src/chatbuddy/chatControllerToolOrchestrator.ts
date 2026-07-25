@@ -75,6 +75,8 @@ type ToolCallOrchestratorDeps = {
   setPendingToolContinuation: (pending: PendingToolContinuation | undefined) => void;
   isGenerating: () => boolean;
   setIsGenerating: (generating: boolean) => void;
+  /** 记录当前正在生成的助手 ID（多面板模式下按面板隔离生成态可见性） */
+  setGeneratingAssistantId?: (assistantId: string | undefined) => void;
   getAbortController: () => AbortController | undefined;
   setAbortController: (controller: AbortController | undefined) => void;
   getAbortReason: () => GenerationAbortReason | undefined;
@@ -133,7 +135,9 @@ export class ToolCallOrchestrator {
     if (option?.capabilities && option.capabilities.tools === false) {
       return false;
     }
-    return config.apiType === 'chat_completions' || config.apiType === 'responses';
+    // gemini 原生 API 的工具声明/解析已在 providerClientRequestBuilders/Parsers 实现，
+    // 此处放行以激活 Gemini 的工具调用能力。
+    return config.apiType === 'chat_completions' || config.apiType === 'responses' || config.apiType === 'gemini';
   }
 
   public async buildProviderTools(
@@ -217,10 +221,15 @@ export class ToolCallOrchestrator {
     // 最终流式响应由 streamFinalResponse 的 FINAL_STREAM_TIMEOUT_MS 保护。
     const chatNextRound = async (): Promise<ProviderChatResult> => {
       let chatTimeoutHandle: ReturnType<typeof setTimeout> | undefined;
+      const controllerAtStart = this.deps.getAbortController();
       if (pending.providerConfig.timeoutMs > 0) {
         chatTimeoutHandle = setTimeout(() => {
+          // 防护超时回调延迟触发时误 abort 后续新的生成（例如旧轮次已结束、新轮次已开始）
+          if (this.deps.getAbortController() !== controllerAtStart) {
+            return;
+          }
           this.deps.setAbortReason('timeout');
-          this.deps.getAbortController()?.abort();
+          controllerAtStart?.abort();
         }, pending.providerConfig.timeoutMs);
       }
       try {
@@ -262,12 +271,14 @@ export class ToolCallOrchestrator {
 
       const toolCalls = result.toolCalls ?? [];
       const roundReasoning = extractReasoning(result);
+      const parallelOption = this.deps.repository.resolveModelOption(pending.providerConfig.modelRef);
       const results = await this.executeToolRound(
         pending.settings,
         pending.assistant,
         toolCalls,
         pending.providerTools.localToolNames,
-        this.deps.getAbortController()?.signal
+        this.deps.getAbortController()?.signal,
+        parallelOption?.capabilities?.parallelToolCalls === true
       );
       if (results.length === 0) {
         break;
@@ -342,6 +353,7 @@ export class ToolCallOrchestrator {
 
     this.deps.setPendingToolContinuation(undefined);
     this.deps.setIsGenerating(true);
+    this.deps.setGeneratingAssistantId?.(pending.assistant.id);
     this.deps.setAbortController(new AbortController());
     this.deps.setAbortReason(undefined);
     // Bug 1: 不再在工具轮次开始前设置全局超时。
@@ -372,6 +384,7 @@ export class ToolCallOrchestrator {
       this.deps.postState(fallback, targetContext);
     } finally {
       this.deps.setIsGenerating(false);
+      this.deps.setGeneratingAssistantId?.(undefined);
       this.deps.setAbortController(undefined);
       this.deps.setAbortReason(undefined);
       this.deps.postState(undefined, targetContext);
@@ -418,13 +431,15 @@ export class ToolCallOrchestrator {
     assistant: AssistantProfile,
     toolCalls: ProviderToolRound['toolCalls'],
     localToolNames: Set<string>,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    allowParallel?: boolean
   ): Promise<ProviderToolRound['results']> {
-    const results: ProviderToolRound['results'] = [];
-    for (const toolCall of toolCalls) {
-      if (!localToolNames.has(toolCall.name)) {
-        continue;
-      }
+    const targetCalls = toolCalls.filter((tc) => localToolNames.has(tc.name));
+    if (targetCalls.length === 0) {
+      return [];
+    }
+
+    const execOne = async (toolCall: ProviderToolRound['toolCalls'][number]): Promise<ProviderToolRound['results'][number]> => {
       try {
         // Bug 2: 将 AbortSignal 传入工具调用链路，支持用户中断
         const output = await this.deps.mcpRuntime.callBoundTool(
@@ -434,20 +449,36 @@ export class ToolCallOrchestrator {
           toolCall.argumentsText,
           signal
         );
-        results.push({
-          toolCallId: toolCall.id,
-          output
-        });
+        return { toolCallId: toolCall.id, output };
       } catch (error) {
         // Bug 2: 用户中断时立即向上抛出，不再继续执行后续工具调用
         if (signal?.aborted) {
           throw error;
         }
-        results.push({
-          toolCallId: toolCall.id,
-          output: toErrorMessage(error, getStrings(this.deps.getLocale()).unknownError)
-        });
+        return { toolCallId: toolCall.id, output: toErrorMessage(error, getStrings(this.deps.getLocale()).unknownError) };
       }
+    };
+
+    // 并行：模型声明支持 parallelToolCalls 且本轮有多个工具时，并发执行以降低总延迟。
+    // Promise.allSettled 按 map 顺序收集结果，保持与顺序执行一致的输出顺序。
+    if (allowParallel && targetCalls.length > 1) {
+      const settled = await Promise.allSettled(targetCalls.map((tc) => execOne(tc)));
+      const parallelResults: ProviderToolRound['results'] = [];
+      for (const item of settled) {
+        if (item.status === 'fulfilled') {
+          parallelResults.push(item.value);
+        } else if (signal?.aborted) {
+          // 用户中断：向上抛出，停止后续轮次（与顺序执行语义一致）
+          throw item.reason;
+        }
+      }
+      return parallelResults;
+    }
+
+    // 顺序执行（默认，向后兼容）
+    const results: ProviderToolRound['results'] = [];
+    for (const toolCall of targetCalls) {
+      results.push(await execOne(toolCall));
     }
     return results;
   }

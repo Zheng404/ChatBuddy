@@ -65,6 +65,37 @@ export { HttpError } from './providerClientErrors';
  * @param assistant - 助手配置
  * @returns 解析后的 ProviderConfig 和元信息
  */
+/** 生成参数的可选覆盖集合（助手级或调用方级） */
+type GenerationParamOverrides = Partial<
+  Pick<
+    ProviderConfig,
+    'temperature' | 'topP' | 'maxTokens' | 'contextCount' | 'presencePenalty' | 'frequencyPenalty' | 'timeoutMs'
+  >
+>;
+
+/**
+ * 统一 clamp 生成参数（resolveProviderConfig 与 resolveModelBindingConfig 共用）。
+ * 集中此处保证两处 clamp 范围永远一致（参见 Bug 6 的教训：上限曾不一致）。
+ */
+function clampGenerationParams(
+  settings: ChatBuddySettings,
+  overrides?: GenerationParamOverrides
+): Pick<
+  ProviderConfig,
+  'temperature' | 'topP' | 'maxTokens' | 'contextCount' | 'presencePenalty' | 'frequencyPenalty' | 'timeoutMs'
+> {
+  return {
+    temperature: clamp(overrides?.temperature ?? settings.temperature, 0, 2, settings.temperature),
+    topP: clamp(overrides?.topP ?? settings.topP, 0, 1, settings.topP),
+    maxTokens: clamp(overrides?.maxTokens ?? settings.maxTokens, 0, PROVIDER_LIMITS.MAX_TOKENS, settings.maxTokens),
+    // Bug 6: 统一使用 MAX_CONTEXT_COUNT 作为 clamp 上限
+    contextCount: clamp(overrides?.contextCount ?? PROVIDER_LIMITS.DEFAULT_CONTEXT_COUNT, 0, MAX_CONTEXT_COUNT, PROVIDER_LIMITS.DEFAULT_CONTEXT_COUNT),
+    presencePenalty: clamp(overrides?.presencePenalty ?? settings.presencePenalty, -2, 2, settings.presencePenalty),
+    frequencyPenalty: clamp(overrides?.frequencyPenalty ?? settings.frequencyPenalty, -2, 2, settings.frequencyPenalty),
+    timeoutMs: (overrides?.timeoutMs ?? settings.timeoutMs) === 0 ? 0 : clamp(overrides?.timeoutMs ?? settings.timeoutMs, TIMEOUT.MIN_MS, TIMEOUT.MAX_MS, TIMEOUT.DEFAULT_MS)
+  };
+}
+
 export function resolveProviderConfig(
   settings: ChatBuddySettings,
   assistant: AssistantProfile
@@ -79,39 +110,19 @@ export function resolveProviderConfig(
     providerKind: provider?.kind ?? 'custom',
     providerName: provider?.name ?? providerId,
     apiType: provider?.apiType ?? 'chat_completions',
-    apiKey: (assistant.overrides?.apiKey ?? provider?.apiKey ?? '').trim(),
-    baseUrl: (assistant.overrides?.baseUrl ?? provider?.baseUrl ?? '').trim(),
-    modelId: assistant.overrides?.model?.trim() || modelId,
+    apiKey: (provider?.apiKey ?? '').trim(),
+    baseUrl: (provider?.baseUrl ?? '').trim(),
+    modelId,
     modelRef: assistant.modelRef.trim(),
     modelLabel: model ? getModelDisplayLabel(model.id, provider?.name ?? providerId) : assistant.modelRef.trim(),
-    temperature: clamp(
-      assistant.overrides?.temperature ?? assistant.temperature ?? settings.temperature,
-      0,
-      2,
-      settings.temperature
-    ),
-    topP: clamp(assistant.topP ?? settings.topP, 0, 1, settings.topP),
-    maxTokens: clamp(assistant.maxTokens ?? settings.maxTokens, 0, PROVIDER_LIMITS.MAX_TOKENS, settings.maxTokens),
-    contextCount: clamp(assistant.contextCount ?? PROVIDER_LIMITS.DEFAULT_CONTEXT_COUNT, 0, MAX_CONTEXT_COUNT, PROVIDER_LIMITS.DEFAULT_CONTEXT_COUNT),
-    presencePenalty: clamp(
-      assistant.presencePenalty ?? settings.presencePenalty,
-      -2,
-      2,
-      settings.presencePenalty
-    ),
-    frequencyPenalty: clamp(
-      assistant.frequencyPenalty ?? settings.frequencyPenalty,
-      -2,
-      2,
-      settings.frequencyPenalty
-    ),
-    timeoutMs: settings.timeoutMs === 0 ? 0 : clamp(settings.timeoutMs, TIMEOUT.MIN_MS, TIMEOUT.MAX_MS, TIMEOUT.DEFAULT_MS),
-    topK: assistant.topK,
-    stopSequences: assistant.stopSequences?.length ? assistant.stopSequences : undefined,
-    seed: assistant.seed,
-    responseFormat: assistant.responseFormat,
-    toolChoice: assistant.toolChoice,
-    geminiSafetyLevel: assistant.geminiSafetyLevel
+    ...clampGenerationParams(settings, {
+      temperature: assistant.temperature,
+      topP: assistant.topP,
+      maxTokens: assistant.maxTokens,
+      contextCount: assistant.contextCount,
+      presencePenalty: assistant.presencePenalty,
+      frequencyPenalty: assistant.frequencyPenalty
+    })
   };
   return {
     config,
@@ -155,24 +166,7 @@ export function resolveModelBindingConfig(
     modelId,
     modelRef,
     modelLabel: model ? getModelDisplayLabel(model.id, provider?.name ?? providerId) : modelRef,
-    temperature: clamp(overrides?.temperature ?? settings.temperature, 0, 2, settings.temperature),
-    topP: clamp(overrides?.topP ?? settings.topP, 0, 1, settings.topP),
-    maxTokens: clamp(overrides?.maxTokens ?? settings.maxTokens, 0, PROVIDER_LIMITS.MAX_TOKENS, settings.maxTokens),
-    // Bug 6: 与 resolveProviderConfig 保持一致，统一使用 MAX_CONTEXT_COUNT 作为 clamp 上限
-    contextCount: clamp(overrides?.contextCount ?? PROVIDER_LIMITS.DEFAULT_CONTEXT_COUNT, 0, MAX_CONTEXT_COUNT, PROVIDER_LIMITS.DEFAULT_CONTEXT_COUNT),
-    presencePenalty: clamp(
-      overrides?.presencePenalty ?? settings.presencePenalty,
-      -2,
-      2,
-      settings.presencePenalty
-    ),
-    frequencyPenalty: clamp(
-      overrides?.frequencyPenalty ?? settings.frequencyPenalty,
-      -2,
-      2,
-      settings.frequencyPenalty
-    ),
-    timeoutMs: (overrides?.timeoutMs ?? settings.timeoutMs) === 0 ? 0 : clamp(overrides?.timeoutMs ?? settings.timeoutMs, TIMEOUT.MIN_MS, TIMEOUT.MAX_MS, TIMEOUT.DEFAULT_MS)
+    ...clampGenerationParams(settings, overrides)
   };
   return {
     config,
@@ -363,13 +357,13 @@ export class OpenAICompatibleClient {
     const decoder = new TextDecoder('utf-8');
     let buffer = '';
     // SSE per-read timeout: independent from overall request timeout.
-    // Use the larger of the caller-supplied timeout or 120s to avoid killing
-    // long-running streams (e.g. reasoning models with thinking pauses).
+    // 无限制模式（timeoutMs=0）下不设置读取超时，完全由用户手动中断兜底；
+    // 有限超时模式下取调用方超时与 120s 的较大值，避免推理模型思考停顿被误杀。
     const SSE_READ_TIMEOUT_MS = 120_000;
-    const readTimeout = Math.max(
-      (timeoutMs && timeoutMs > 0 ? timeoutMs : 0),
-      SSE_READ_TIMEOUT_MS
-    );
+    const readTimeout =
+      timeoutMs && timeoutMs > 0
+        ? Math.max(timeoutMs, SSE_READ_TIMEOUT_MS)
+        : 0;
     // Bug 4: abort 监听器只注册一次，在整个 SSE 消费结束时统一移除，
     // 避免每次 readWithTimeout 都注册新监听器导致 signal 长期存活时累积泄漏。
     let onAbort: (() => void) | undefined;
@@ -385,13 +379,16 @@ export class OpenAICompatibleClient {
       : undefined;
     const readWithTimeout = () => {
       let timer: ReturnType<typeof setTimeout> | undefined;
-      const timeoutPromise = new Promise<never>((_, reject) => {
-        timer = setTimeout(
-          () => reject(new Error(resolveLocaleString(locale, 'SSE 读取超时。', 'SSE read timeout.'))),
-          readTimeout
-        );
-      });
-      const promises: Array<Promise<unknown>> = [reader.read(), timeoutPromise];
+      const promises: Array<Promise<unknown>> = [reader.read()];
+      if (readTimeout > 0) {
+        const timeoutPromise = new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error(resolveLocaleString(locale, 'SSE 读取超时。', 'SSE read timeout.'))),
+            readTimeout
+          );
+        });
+        promises.push(timeoutPromise);
+      }
       // 将 abort signal 纳入竞态，确保用户取消时立即中断读取
       if (abortPromise) {
         promises.push(abortPromise);
@@ -678,40 +675,22 @@ export function resolveFailoverChain(
       providerKind: provider?.kind ?? 'custom',
       providerName: provider?.name ?? parsed.providerId,
       apiType: provider?.apiType ?? 'chat_completions',
-      // Bug 7: failover 配置应继承助手 overrides，与主链路 resolveProviderConfig 行为一致
-      apiKey: (assistant.overrides?.apiKey ?? provider?.apiKey ?? '').trim(),
-      baseUrl: (assistant.overrides?.baseUrl ?? provider?.baseUrl ?? '').trim(),
-      modelId: assistant.overrides?.model?.trim() || parsed.modelId,
+      apiKey: (provider?.apiKey ?? '').trim(),
+      baseUrl: (provider?.baseUrl ?? '').trim(),
+      modelId: parsed.modelId,
       modelRef: ref,
       modelLabel: model ? getModelDisplayLabel(model.id, provider?.name ?? parsed.providerId) : ref,
-      temperature: clamp(
-        assistant.overrides?.temperature ?? assistant.temperature ?? settings.temperature,
-        0,
-        2,
-        settings.temperature
-      ),
-      topP: clamp(assistant.topP ?? settings.topP, 0, 1, settings.topP),
-      maxTokens: clamp(assistant.maxTokens ?? settings.maxTokens, 0, PROVIDER_LIMITS.MAX_TOKENS, settings.maxTokens),
-      contextCount: clamp(assistant.contextCount ?? PROVIDER_LIMITS.DEFAULT_CONTEXT_COUNT, 0, MAX_CONTEXT_COUNT, PROVIDER_LIMITS.DEFAULT_CONTEXT_COUNT),
-      presencePenalty: clamp(
-        assistant.presencePenalty ?? settings.presencePenalty,
-        -2,
-        2,
-        settings.presencePenalty
-      ),
-      frequencyPenalty: clamp(
-        assistant.frequencyPenalty ?? settings.frequencyPenalty,
-        -2,
-        2,
-        settings.frequencyPenalty
-      ),
-      timeoutMs: settings.timeoutMs === 0 ? 0 : clamp(settings.timeoutMs, TIMEOUT.MIN_MS, TIMEOUT.MAX_MS, TIMEOUT.DEFAULT_MS),
+      ...clampGenerationParams(settings, {
+        temperature: assistant.temperature,
+        topP: assistant.topP,
+        maxTokens: assistant.maxTokens,
+        contextCount: assistant.contextCount,
+        presencePenalty: assistant.presencePenalty,
+        frequencyPenalty: assistant.frequencyPenalty
+      }),
       topK: assistant.topK,
-      stopSequences: assistant.stopSequences?.length ? assistant.stopSequences : undefined,
-      seed: assistant.seed,
-      responseFormat: assistant.responseFormat,
-      toolChoice: assistant.toolChoice,
-      geminiSafetyLevel: assistant.geminiSafetyLevel
+      // 备用模型的流式开关独立于主模型：未显式关闭时默认开启
+      streaming: assistant.failoverStreaming ?? true,
     };
     const meta: ProviderResolveMeta = {
       providerExists: !!provider,

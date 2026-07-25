@@ -29,7 +29,7 @@ export class ChatStateCache {
     private readonly ttlMs: number
   ) {}
 
-  getBaseState(isGenerating: boolean): ReturnType<ChatStateRepository['getState']> {
+  async getBaseState(isGenerating: boolean): Promise<ReturnType<ChatStateRepository['getState']>> {
     const currentVersion = this.repository.getVersion();
     const cached = this.cache;
     const now = Date.now();
@@ -44,7 +44,7 @@ export class ChatStateCache {
     const assistant = this.repository.getSelectedAssistant();
     const assistantId = assistant?.id || '';
     const sessions = assistant ? this.repository.getSessionsForAssistant(assistant.id) : [];
-    const selectedSession = assistant ? this.repository.getSelectedSession(assistant.id) : undefined;
+    const selectedSession = assistant ? await this.repository.getSelectedSession(assistant.id) : undefined;
     this.cache = {
       state,
       version: currentVersion,
@@ -58,11 +58,11 @@ export class ChatStateCache {
     return state;
   }
 
-  getCachedSessions(assistantId: string): {
+  async getCachedSessions(assistantId: string): Promise<{
     assistant: AssistantProfile | undefined;
     sessions: ChatSessionSummary[];
     selectedSession: ChatSessionDetail | undefined;
-  } {
+  }> {
     const cached = this.cache;
     const now = Date.now();
     if (cached && cached.version === this.repository.getVersion() && cached.assistantId === assistantId && cached.expiresAt > now && now - cached.cachedAt < MAX_CACHE_AGE_MS) {
@@ -74,7 +74,7 @@ export class ChatStateCache {
     }
     const assistant = this.repository.getSelectedAssistant();
     const sessions = assistant ? this.repository.getSessionsForAssistant(assistant.id) : [];
-    const selectedSession = assistant ? this.repository.getSelectedSession(assistant.id) : undefined;
+    const selectedSession = assistant ? await this.repository.getSelectedSession(assistant.id) : undefined;
     return { assistant, sessions, selectedSession };
   }
 

@@ -22,6 +22,7 @@ import {
   ToolOrchestratorPanelContext
 } from './chatControllerToolOrchestrator';
 import { HttpError, OpenAICompatibleClient, resolveFailoverChain, resolveModelBindingConfig, validateProviderConfig } from './providerClient';
+import { applySessionTempParams } from './chatControllerPayload';
 import { resolveCapabilities } from './modelCapabilities';
 import { ChatStateRepository } from './stateRepository';
 import {
@@ -56,12 +57,15 @@ type ChatGenerationServiceDeps = {
   getLocale: () => RuntimeLocale;
   isGenerating: () => boolean;
   setIsGenerating: (generating: boolean) => void;
+  /** 记录当前正在生成的助手 ID（多面板模式下按面板隔离生成态可见性） */
+  setGeneratingAssistantId?: (assistantId: string | undefined) => void;
   getAbortController: () => AbortController | undefined;
   setAbortController: (controller: AbortController | undefined) => void;
   getAbortReason: () => GenerationAbortReason | undefined;
   setAbortReason: (reason: GenerationAbortReason | undefined) => void;
   setStreamingEnabled: (enabled: boolean) => void;
-  ensureSession: (assistantId: string) => void;
+  ensureSession: (assistantId: string) => Promise<void>;
+  getSessionTempParams: (sessionId: string) => { temperature?: number; topP?: number; maxTokens?: number; presencePenalty?: number; frequencyPenalty?: number } | undefined;
   resolveEffectiveProviderConfig: (
     settings: ChatBuddySettings,
     assistant: AssistantProfile,
@@ -126,7 +130,7 @@ export class ChatGenerationService {
   constructor(private readonly deps: ChatGenerationServiceDeps) {}
 
   public async sendMessage(content: string, images?: Array<{ base64: string; mimeType: string }>, files?: Array<{ name: string; content: string; language?: string }>, context?: ToolOrchestratorPanelContext): Promise<void> {
-    const validated = this.validateSendRequest(content, images, files, context);
+    const validated = await this.validateSendRequest(content, images, files, context);
     if (!validated) {
       return;
     }
@@ -139,7 +143,7 @@ export class ChatGenerationService {
       : undefined;
 
     const settings = this.deps.repository.getSettings();
-    const failoverChain = this.buildFailoverChain(settings, assistant, generationContext);
+    const failoverChain = this.buildFailoverChain(settings, assistant, selectedSession.id, generationContext);
     if (failoverChain.length === 0) {
       return;
     }
@@ -164,20 +168,43 @@ export class ChatGenerationService {
     const visionSupported = !!resolveCapabilities(modelId)?.vision;
 
     const messageImages: ChatMessageImage[] | undefined = images && images.length > 0 ? images : undefined;
-    const visionResult = await this.handleVisionFallback(
-      messageImages,
-      visionSupported,
-      failoverChain,
-      locale,
-      fullContent,
-      generationContext
-    );
 
-    if (!visionResult.content.trim() && !visionResult.images?.length) {
+    // 提前进入生成态并创建 AbortController：OCR 降级与主生成共用同一控制器。
+    // 修复竞态窗口：旧实现中 OCR 在新控制器创建之前执行，持有的是上一代
+    // 已中止的控制器（信号立即中止导致图片被静默丢弃），且 OCR 期间无法响应停止。
+    this.deps.setIsGenerating(true);
+    this.deps.setGeneratingAssistantId?.(assistant.id);
+    this.deps.setAbortController(new AbortController());
+    this.deps.setAbortReason(undefined);
+    this.deps.setStreamingEnabled(assistant.streaming);
+
+    let visionResult: { content: string; images: ChatMessageImage[] | undefined; ocrText: string };
+    try {
+      visionResult = await this.handleVisionFallback(
+        messageImages,
+        visionSupported,
+        failoverChain,
+        locale,
+        fullContent,
+        generationContext
+      );
+    } catch (err) {
+      warn('Vision fallback failed, degrading to original content:', err);
+      visionResult = { content: fullContent, images: messageImages, ocrText: '' };
+    }
+
+    // OCR 期间用户可能已请求停止：提前清理并返回，避免停止后仍继续发起主生成
+    if (this.deps.getAbortController()?.signal.aborted) {
+      this.cleanupGenerationState(undefined, generationContext);
       return;
     }
 
-    const { providerMessages } = this.buildUserMessage(
+    if (!visionResult.content.trim() && !visionResult.images?.length) {
+      this.cleanupGenerationState(undefined, generationContext);
+      return;
+    }
+
+    const { providerMessages } = await this.buildUserMessage(
       normalized,
       visionResult.images,
       files,
@@ -197,15 +224,12 @@ export class ChatGenerationService {
     };
     this.deps.repository.appendMessage(assistant.id, selectedSession.id, assistantMessage);
 
-    this.deps.setIsGenerating(true);
-    this.deps.setAbortController(new AbortController());
-    this.deps.setAbortReason(undefined);
-    this.deps.setStreamingEnabled(assistant.streaming);
-
+    // 生成态与 AbortController 已在 OCR 降级之前初始化（见上方注释）
     this.deps.postState(undefined, generationContext);
 
     const attemptedProviders: string[] = [];
     for (let chainIndex = 0; chainIndex < failoverChain.length; chainIndex++) {
+      const useStreaming = failoverChain[chainIndex].config.streaming ?? assistant.streaming;
       const attemptResult = await this.executeProviderAttempt(
         failoverChain[chainIndex],
         assistant,
@@ -213,7 +237,7 @@ export class ChatGenerationService {
         assistantMessage,
         providerMessages,
         settings,
-        assistant.streaming,
+        useStreaming,
         attemptedProviders,
         chainIndex,
         failoverChain,
@@ -279,7 +303,6 @@ export class ChatGenerationService {
       });
       this.deps.postMessage({ type: 'toast', message: failoverNotice, tone: 'info' }, context);
     }
-    const providerTools = await this.deps.toolOrchestrator.buildProviderTools(settings, assistant, currentResolved.config);
     const acc = createStreamAccumulator();
     const streamParams: StreamFlushParams = {
       assistantId: assistant.id,
@@ -299,6 +322,7 @@ export class ChatGenerationService {
     });
     const streamCallbacks = buildStreamCallbacks(acc, flushStreamMessage);
     try {
+      const providerTools = await this.deps.toolOrchestrator.buildProviderTools(settings, assistant, currentResolved.config);
       const result = await this.attemptProviderGeneration(
         currentResolved, assistant, selectedSession, assistantMessage, providerMessages, providerTools, useStreaming, streamCallbacks, context
       );
@@ -317,12 +341,12 @@ export class ChatGenerationService {
     return { done: false };
   }
 
-  private validateSendRequest(
+  private async validateSendRequest(
     content: string,
     images: Array<{ base64: string; mimeType: string }> | undefined,
     files: Array<{ name: string; content: string; language?: string }> | undefined,
     context: ToolOrchestratorPanelContext | undefined
-  ): { normalized: string; assistant: AssistantProfile; selectedSession: NonNullable<ReturnType<ChatStateRepository['getSelectedSession']>> } | undefined {
+  ): Promise<{ normalized: string; assistant: AssistantProfile; selectedSession: NonNullable<Awaited<ReturnType<ChatStateRepository['getSelectedSession']>>> } | undefined> {
     const normalized = content.trim();
     if (!normalized && (!images || !images.length) && (!files || !files.length)) {
       return undefined;
@@ -346,8 +370,8 @@ export class ChatGenerationService {
       return undefined;
     }
 
-    this.deps.ensureSession(assistant.id);
-    const selectedSession = this.deps.repository.getSelectedSession(assistant.id);
+    await this.deps.ensureSession(assistant.id);
+    const selectedSession = await this.deps.repository.getSelectedSession(assistant.id);
     if (!selectedSession) {
       this.deps.postError(strings.sessionNotFound, context);
       return undefined;
@@ -359,6 +383,7 @@ export class ChatGenerationService {
   private buildFailoverChain(
     settings: ChatBuddySettings,
     assistant: AssistantProfile,
+    sessionId: string,
     context: ToolOrchestratorPanelContext | undefined
   ): ResolvedProviderConfig[] {
     const failoverChain = resolveFailoverChain(settings, assistant);
@@ -366,8 +391,18 @@ export class ChatGenerationService {
       const strings = getStrings(this.deps.getLocale());
       this.deps.postError(strings.providerUnavailable, context);
       this.deps.postState(strings.providerUnavailable, context);
+      return failoverChain;
     }
-    return failoverChain;
+    const effectivePrimary = this.deps.resolveEffectiveProviderConfig(settings, assistant, sessionId);
+    const tempParams = this.deps.getSessionTempParams(sessionId);
+    // 应用会话级临时模型与参数：主模型使用 effectivePrimary，备用模型仅叠加临时参数
+    return [
+      effectivePrimary,
+      ...failoverChain.slice(1).map((entry) => ({
+        ...entry,
+        config: applySessionTempParams(entry.config, tempParams)
+      }))
+    ];
   }
 
   private async handleVisionFallback(
@@ -421,7 +456,7 @@ export class ChatGenerationService {
     }
   }
 
-  private buildUserMessage(
+  private async buildUserMessage(
     normalized: string,
     images: ChatMessageImage[] | undefined,
     files: Array<{ name: string; content: string; language?: string }> | undefined,
@@ -429,7 +464,7 @@ export class ChatGenerationService {
     selectedSession: { id: string },
     visionSupported: boolean,
     ocrText: string
-  ): { userMessage: ChatMessage; providerMessages: ReturnType<typeof toProviderMessages> } {
+  ): Promise<{ userMessage: ChatMessage; providerMessages: ReturnType<typeof toProviderMessages> }> {
     const normalizedWithPrefix = applyQuestionPrefix(normalized, assistant.questionPrefix);
 
     const messageFiles = files && files.length > 0
@@ -444,7 +479,7 @@ export class ChatGenerationService {
       images,
       files: messageFiles
     };
-    const sessionAfterUser = this.deps.repository.appendMessage(assistant.id, selectedSession.id, userMessage);
+    const sessionAfterUser = await this.deps.repository.appendMessage(assistant.id, selectedSession.id, userMessage);
 
     // vision 不支持时剥离图片；将 OCR 文本注入当前 user 消息（仅发给 Provider，不持久化到历史，
     // 避免重新生成时重复 OCR）
@@ -540,13 +575,13 @@ export class ChatGenerationService {
     }
   }
 
-  private finalizeSuccessfulGeneration(
+  private async finalizeSuccessfulGeneration(
     selectedSession: { id: string },
     assistant: AssistantProfile,
     context: ToolOrchestratorPanelContext | undefined
-  ): { success: boolean; shouldFailover: boolean } {
+  ): Promise<{ success: boolean; shouldFailover: boolean }> {
     this.cleanupGenerationState(undefined, context);
-    const currentSession = this.deps.repository.getSessionById(selectedSession.id);
+    const currentSession = await this.deps.repository.getSessionById(selectedSession.id);
     if (currentSession && currentSession.titleSource === 'default') {
       this.triggerTitleGeneration(assistant.id, currentSession.id).catch((error) => {
         warn('Background title generation failed:', error);
@@ -635,6 +670,7 @@ export class ChatGenerationService {
 
   private cleanupGenerationState(error?: string, context?: ToolOrchestratorPanelContext): void {
     this.deps.setIsGenerating(false);
+    this.deps.setGeneratingAssistantId?.(undefined);
     this.deps.setAbortController(undefined);
     this.deps.setAbortReason(undefined);
     this.deps.postState(error, context);
@@ -651,7 +687,7 @@ export class ChatGenerationService {
     if (!assistant || assistant.isDeleted) {
       return;
     }
-    const session = this.deps.repository.getSelectedSession(assistant.id);
+    const session = await this.deps.repository.getSelectedSession(assistant.id);
     if (!session) {
       this.deps.postError(strings.sessionNotFound, context);
       return;
@@ -705,7 +741,7 @@ export class ChatGenerationService {
     if (!assistant || assistant.isDeleted) {
       return;
     }
-    const session = this.deps.repository.getSelectedSession(assistant.id);
+    const session = await this.deps.repository.getSelectedSession(assistant.id);
     if (!session) {
       this.deps.postError(strings.sessionNotFound, context);
       return;
@@ -786,7 +822,7 @@ export class ChatGenerationService {
     if (!assistant) {
       return;
     }
-    const session = this.deps.repository.getSelectedSession(assistant.id);
+    const session = await this.deps.repository.getSelectedSession(assistant.id);
     if (!session) {
       return;
     }
@@ -813,7 +849,7 @@ export class ChatGenerationService {
     if (!assistant) {
       return;
     }
-    const session = this.deps.repository.getSelectedSession(assistant.id);
+    const session = await this.deps.repository.getSelectedSession(assistant.id);
     if (!session) {
       return;
     }
@@ -837,7 +873,7 @@ export class ChatGenerationService {
     if (!assistant) {
       return;
     }
-    const session = this.deps.repository.getSelectedSession(assistant.id);
+    const session = await this.deps.repository.getSelectedSession(assistant.id);
     if (!session) {
       return;
     }
@@ -853,7 +889,11 @@ export class ChatGenerationService {
       const originalImages = message.images && message.images.length > 0 ? message.images : undefined;
       // 重新生成时同时保留文件附件，避免丢失（Bug 4）
       const originalFiles = message.files && message.files.length > 0 ? message.files : undefined;
-      this.deps.repository.editMessageAndTruncateAfter(assistant.id, session.id, messageId, trimmedContent);
+      const targetIndex = session.messages.findIndex((item) => item.id === messageId);
+      if (targetIndex >= 0) {
+        // 移除旧用户消息，避免 sendMessage 再追加一条导致重复用户消息
+        this.deps.repository.truncateSessionMessages(assistant.id, session.id, targetIndex);
+      }
       this.deps.postState();
       await this.sendMessage(trimmedContent, originalImages, originalFiles);
       return;
@@ -868,7 +908,7 @@ export class ChatGenerationService {
     if (!assistant) {
       return;
     }
-    const session = this.deps.repository.getSelectedSession(assistant.id);
+    const session = await this.deps.repository.getSelectedSession(assistant.id);
     if (!session) {
       return;
     }
@@ -901,7 +941,7 @@ export class ChatGenerationService {
     if (!titleBinding) {
       return;
     }
-    const session = this.deps.repository.getSessionById(sessionId);
+    const session = await this.deps.repository.getSessionById(sessionId);
     if (!session || session.assistantId !== assistantId || session.titleSource !== 'default') {
       return;
     }

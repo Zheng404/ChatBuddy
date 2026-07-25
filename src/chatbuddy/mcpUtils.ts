@@ -37,6 +37,9 @@ export function hasInvalidProcessText(value: string): boolean {
 }
 
 export function validateStdioLaunchConfig(server: McpServerProfile): { command: string; args: string[] } {
+  if (typeof server.command !== 'string') {
+    throw new Error(`MCP server ${server.name} is missing command.`);
+  }
   const command = server.command.trim();
   if (!command) {
     throw new Error(`MCP server ${server.name} is missing command.`);

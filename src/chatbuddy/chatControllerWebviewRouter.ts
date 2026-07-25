@@ -17,11 +17,11 @@ export type ChatControllerPanelMessageContext = {
 
 type RouterRepository = {
   getSelectedAssistant: () => AssistantProfile | undefined;
-  getSelectedSession: (assistantId: string) => { id: string } | undefined;
+  getSelectedSession: (assistantId: string) => Promise<{ id: string } | undefined>;
   getSessionsForAssistant: (assistantId: string) => ChatSessionSummary[];
   selectSession: (assistantId: string, sessionId: string) => void;
-  renameSession: (assistantId: string, sessionId: string, title: string) => void;
-  deleteSession: (assistantId: string, sessionId: string) => void;
+  renameSession: (assistantId: string, sessionId: string, title: string) => Promise<void>;
+  deleteSession: (assistantId: string, sessionId: string) => Promise<void>;
   getState: () => { sessionPanelCollapsed: boolean };
   getStateShallow: () => { sessionPanelCollapsed: boolean };
   setSessionPanelCollapsed: (collapsed: boolean) => void;
@@ -47,8 +47,8 @@ export type ChatControllerWebviewRouterArgs = {
   handleReady: (context?: ChatControllerPanelMessageContext) => void;
   postError: (message: string, context?: ChatControllerPanelMessageContext) => void;
   postState: (error?: string, context?: ChatControllerPanelMessageContext) => void;
-  createSessionForAssistant: (assistantId: string) => string | undefined;
-  ensureSession: (assistantId: string) => void;
+  createSessionForAssistant: (assistantId: string) => Promise<string | undefined>;
+  ensureSession: (assistantId: string) => Promise<void>;
   sessionTempModelRefBySession: Record<string, string>;
   sessionTempParamsBySession: Record<string, SessionTempParams>;
   setStreamingEnabled: (enabled: boolean) => void;
@@ -77,38 +77,119 @@ export type ChatControllerWebviewRouterArgs = {
   handleModalResult: (id: string, result: ModalResult) => void;
 };
 
+// ─── 消息处理 dispatch 表 ────────────────────────────────────────────
+// 表驱动路由：每个消息类型映射到独立 handler（替代原 30-case 巨大 switch，圈复杂度 53 → <10）。
+// 定义处按消息变体精确收窄参数类型；映射类型要求覆盖全部消息类型（编译期穷尽检查），
+// 新增消息类型时若未补 handler 会编译失败。
+
+type WebviewMessageHandlerFn = (
+  message: WebviewInboundMessage,
+  args: ChatControllerWebviewRouterArgs
+) => Promise<void> | void;
+
+type WebviewMessageHandlerTable = {
+  [K in WebviewInboundMessage['type']]: (
+    message: Extract<WebviewInboundMessage, { type: K }>,
+    args: ChatControllerWebviewRouterArgs
+  ) => Promise<void> | void;
+};
+
+const webviewMessageHandlers: WebviewMessageHandlerTable = {
+  ready: (_message, args) => {
+    args.handleReady(args.context);
+  },
+  createSession: (_message, args) => {
+    const assistant = args.repository.getSelectedAssistant();
+    if (!assistant || assistant.isDeleted) { return; }
+    args.createSessionForAssistant(assistant.id);
+    args.postState();
+  },
+  selectSession: (message, args) => handleSelectSession(message, args),
+  renameSession: (message, args) => {
+    const assistant = args.repository.getSelectedAssistant();
+    if (!assistant) { return; }
+    args.repository.renameSession(assistant.id, message.sessionId, message.title);
+    args.postState();
+  },
+  deleteSession: (message, args) => handleDeleteSession(message, args),
+  invokeCommand: (message) => {
+    // 转发执行 VS Code 命令
+    void vscode.commands.executeCommand(message.command, ...(message.args ?? []));
+  },
+  setSessionTempModel: (message, args) => handleSetSessionTempModel(message, args),
+  setSessionTempParams: async (message, args) => {
+    const assistant = args.repository.getSelectedAssistant();
+    if (!assistant || assistant.isDeleted) { return; }
+    const session = await args.repository.getSelectedSession(assistant.id);
+    if (!session) { return; }
+    args.sessionTempParamsBySession[session.id] = message.params;
+    args.postState();
+  },
+  clearSessionTempParams: async (_message, args) => {
+    const assistant = args.repository.getSelectedAssistant();
+    if (!assistant || assistant.isDeleted) { return; }
+    const session = await args.repository.getSelectedSession(assistant.id);
+    if (!session) { return; }
+    delete args.sessionTempParamsBySession[session.id];
+    args.postState();
+  },
+  toggleSessionPanel: (_message, args) => {
+    const state = args.repository.getStateShallow();
+    args.repository.setSessionPanelCollapsed(!state.sessionPanelCollapsed);
+    args.postState();
+  },
+  setStreaming: (message, args) => {
+    const assistant = args.repository.getSelectedAssistant();
+    if (!assistant || assistant.isDeleted) { return; }
+    args.setStreamingEnabled(message.enabled);
+    args.repository.setAssistantStreaming(assistant.id, message.enabled);
+    args.postState();
+  },
+  regenerateReply: (message, args) => args.regenerateReply(args.context, message.confirmed),
+  regenerateFromMessage: (message, args) => args.regenerateFromMessage(message.messageId, args.context, message.confirmed),
+  copyMessage: (message, args) => args.copyMessage(message.messageId),
+  deleteMessage: (message, args) => args.deleteMessage(message.messageId, message.confirmed),
+  editMessage: (message, args) => args.editMessage(message.messageId, message.newContent, message.regenerate),
+  clearSession: (message, args) => args.clearSession(message.confirmed),
+  sendMessage: (message, args) => args.sendMessage(message.content, message.images, message.files, args.context),
+  continueToolCalls: (_message, args) => args.continuePendingToolCalls(args.context),
+  cancelToolCalls: (_message, args) => {
+    args.cancelPendingToolCalls(args.context);
+  },
+  listMcpResources: (_message, args) => args.listMcpResources(args.context),
+  listMcpPrompts: (_message, args) => args.listMcpPrompts(args.context),
+  readMcpResource: (message, args) => args.insertMcpResource(message.serverId, message.uri, args.context),
+  getMcpPrompt: (message, args) => args.insertMcpPrompt(message.serverId, message.name, message.args, args.context),
+  selectFiles: (_message, args) => args.selectFiles(args.context),
+  selectImages: (_message, args) => args.selectImages(args.context),
+  stopGeneration: (_message, args) => {
+    args.stopGeneration('manual');
+  },
+  saveAsTemplate: (message, args) => {
+    args.repository.saveAsTemplate(message.assistantId, message.name, message.description);
+    args.postState(undefined, args.context);
+  },
+  createAssistantFromTemplate: (message, args) => {
+    const newAssistant = args.repository.createAssistantFromTemplate(message.templateId);
+    if (newAssistant) {
+      args.postState(undefined, args.context);
+    }
+  },
+  deleteTemplate: (message, args) => {
+    args.repository.deleteTemplate(message.templateId);
+    args.postState(undefined, args.context);
+  },
+  renameTemplate: (message, args) => {
+    args.repository.renameTemplate(message.templateId, message.name);
+    args.postState(undefined, args.context);
+  },
+  modalResult: (message, args) => {
+    args.handleModalResult(message.id, message.result);
+  }
+};
+
 export async function routeChatControllerWebviewMessage(args: ChatControllerWebviewRouterArgs): Promise<void> {
-  const {
-    message,
-    context,
-    repository,
-    getLocale,
-    hasPendingToolContinuation,
-    isGenerating,
-    handleReady,
-    postError,
-    postState,
-    createSessionForAssistant,
-    sessionTempParamsBySession,
-    setStreamingEnabled,
-    regenerateReply,
-    regenerateFromMessage,
-    copyMessage,
-    deleteMessage,
-    editMessage,
-    clearSession,
-    sendMessage,
-    selectFiles,
-    selectImages,
-    continuePendingToolCalls,
-    cancelPendingToolCalls,
-    listMcpResources,
-    listMcpPrompts,
-    insertMcpResource,
-    insertMcpPrompt,
-    stopGeneration,
-    handleModalResult
-  } = args;
+  const { message, context, getLocale, hasPendingToolContinuation, isGenerating, postError, postState } = args;
 
   if (
     hasPendingToolContinuation &&
@@ -132,173 +213,22 @@ export async function routeChatControllerWebviewMessage(args: ChatControllerWebv
       'ready'
     ]);
     if (!allowedDuringGeneration.has(message.type)) {
+      // 多面板模式下，未持有生成的面板 UI 保持可交互，用户可能触发写操作；
+      // 显式反馈 generationBusy，避免静默丢弃造成困惑
+      const strings = getStrings(getLocale());
+      const notice = strings.generationBusy;
+      postError(notice, context);
       return;
     }
   }
 
-  switch (message.type) {
-    case 'ready':
-      handleReady(context);
-      return;
-    case 'createSession': {
-      const assistant = repository.getSelectedAssistant();
-      if (!assistant || assistant.isDeleted) {
-        return;
-      }
-      createSessionForAssistant(assistant.id);
-      postState();
-      return;
-    }
-    case 'selectSession': {
-      await handleSelectSession(message, args);
-      return;
-    }
-    case 'renameSession': {
-      const assistant = repository.getSelectedAssistant();
-      if (!assistant) {
-        return;
-      }
-      repository.renameSession(assistant.id, message.sessionId, message.title);
-      postState();
-      return;
-    }
-    case 'deleteSession': {
-      await handleDeleteSession(message, args);
-      return;
-    }
-    case 'invokeCommand': {
-      // 转发执行 VS Code 命令
-      void vscode.commands.executeCommand(message.command, ...(message.args ?? []));
-      return;
-    }
-    case 'setSessionTempModel': {
-      await handleSetSessionTempModel(message, args);
-      return;
-    }
-    case 'setSessionTempParams': {
-      const assistant = repository.getSelectedAssistant();
-      if (!assistant || assistant.isDeleted) {
-        return;
-      }
-      const session = repository.getSelectedSession(assistant.id);
-      if (!session) {
-        return;
-      }
-      sessionTempParamsBySession[session.id] = message.params;
-      postState();
-      return;
-    }
-    case 'clearSessionTempParams': {
-      const assistant = repository.getSelectedAssistant();
-      if (!assistant || assistant.isDeleted) {
-        return;
-      }
-      const session = repository.getSelectedSession(assistant.id);
-      if (!session) {
-        return;
-      }
-      delete sessionTempParamsBySession[session.id];
-      postState();
-      return;
-    }
-    case 'toggleSessionPanel': {
-      const state = repository.getStateShallow();
-      repository.setSessionPanelCollapsed(!state.sessionPanelCollapsed);
-      postState();
-      return;
-    }
-    case 'setStreaming': {
-      const assistant = repository.getSelectedAssistant();
-      if (!assistant || assistant.isDeleted) {
-        return;
-      }
-      setStreamingEnabled(message.enabled);
-      repository.setAssistantStreaming(assistant.id, message.enabled);
-      postState();
-      return;
-    }
-    case 'regenerateReply':
-      await regenerateReply(context, message.confirmed);
-      return;
-    case 'regenerateFromMessage':
-      await regenerateFromMessage(message.messageId, context, message.confirmed);
-      return;
-    case 'copyMessage':
-      await copyMessage(message.messageId);
-      return;
-    case 'deleteMessage':
-      await deleteMessage(message.messageId, message.confirmed);
-      return;
-    case 'editMessage':
-      await editMessage(message.messageId, message.newContent, message.regenerate);
-      return;
-    case 'clearSession':
-      await clearSession(message.confirmed);
-      return;
-    case 'sendMessage':
-      await sendMessage(message.content, message.images, message.files, context);
-      return;
-    case 'continueToolCalls':
-      await continuePendingToolCalls(context);
-      return;
-    case 'cancelToolCalls':
-      cancelPendingToolCalls(context);
-      return;
-    case 'listMcpResources':
-      await listMcpResources(context);
-      return;
-    case 'listMcpPrompts':
-      await listMcpPrompts(context);
-      return;
-    case 'readMcpResource':
-      await insertMcpResource(message.serverId, message.uri, context);
-      return;
-    case 'getMcpPrompt':
-      await insertMcpPrompt(message.serverId, message.name, message.args, context);
-      return;
-    case 'selectFiles':
-      await selectFiles(context);
-      return;
-    case 'selectImages':
-      await selectImages(context);
-      return;
-    case 'stopGeneration':
-      stopGeneration('manual');
-      return;
-    case 'saveAsTemplate': {
-      repository.saveAsTemplate(message.assistantId, message.name, message.description);
-      postState(undefined, context);
-      return;
-    }
-    case 'createAssistantFromTemplate': {
-      const newAssistant = repository.createAssistantFromTemplate(message.templateId);
-      if (newAssistant) {
-        postState(undefined, context);
-      }
-      return;
-    }
-    case 'deleteTemplate': {
-      repository.deleteTemplate(message.templateId);
-      postState(undefined, context);
-      return;
-    }
-    case 'renameTemplate': {
-      repository.renameTemplate(message.templateId, message.name);
-      postState(undefined, context);
-      return;
-    }
-    case 'modalResult': {
-      handleModalResult(message.id, message.result);
-      return;
-    }
-    default: {
-      // 穷尽检查：若 WebviewInboundMessage 新增消息类型而此处未处理，
-      // TypeScript 会因 `_exhaustive: never` 编译失败，强制开发者补全分支。
-      const _exhaustive: never = message;
-      void _exhaustive;
-      return;
-    }
+  const handler = webviewMessageHandlers[message.type] as unknown as WebviewMessageHandlerFn | undefined;
+  if (!handler) {
+    // 运行时兜底：WebView 发送了类型表之外的消息则静默忽略
+    //（编译期穷尽性由 WebviewMessageHandlerTable 的映射类型在表定义处保证）
+    return;
   }
+  await handler(message, args);
 }
 
 // ─── 提取的复杂 case 处理函数（降低主路由 complexity） ────────────────
@@ -312,7 +242,7 @@ async function handleSelectSession(
   if (!assistant) {
     return;
   }
-  const previousSessionId = repository.getSelectedSession(assistant.id)?.id;
+  const previousSessionId = (await repository.getSelectedSession(assistant.id))?.id;
   repository.selectSession(assistant.id, message.sessionId);
   if (previousSessionId && previousSessionId !== message.sessionId) {
     delete sessionTempModelRefBySession[previousSessionId];
@@ -363,7 +293,7 @@ async function handleSetSessionTempModel(
   if (!assistant || assistant.isDeleted) {
     return;
   }
-  const session = repository.getSelectedSession(assistant.id);
+  const session = await repository.getSelectedSession(assistant.id);
   if (!session) {
     return;
   }

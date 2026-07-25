@@ -30,7 +30,9 @@ export function normalizeApiType(value: unknown, fallback: ProviderApiType = 'ch
 }
 
 export function createModelRef(providerId: string, modelId: string): string {
-  return `${providerId.trim()}:${modelId.trim()}`;
+  const safeProviderId = (providerId ?? '').trim();
+  const safeModelId = (modelId ?? '').trim();
+  return `${safeProviderId}:${safeModelId}`;
 }
 
 export function parseModelRef(modelRef: string | undefined): ModelBinding | undefined {

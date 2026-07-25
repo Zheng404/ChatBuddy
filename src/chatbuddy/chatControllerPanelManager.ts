@@ -20,7 +20,7 @@ type ChatPanelManagerDeps = {
   repository: ChatStateRepository;
   extensionUri: vscode.Uri;
   getLocale: () => RuntimeLocale;
-  ensureSession: (assistantId: string) => void;
+  ensureSession: (assistantId: string) => Promise<void>;
   setStreamingEnabled: (enabled: boolean) => void;
   renderWebviewHtml: (webview: vscode.Webview) => string;
   handleWebviewMessage: (message: WebviewInboundMessage, context: ToolOrchestratorPanelContext) => Promise<void>;

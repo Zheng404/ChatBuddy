@@ -67,6 +67,8 @@ export class ChatController {
   private readonly mcpDeps: McpOperationDeps;
   private streamingEnabled: boolean;
   private _isGenerating = false;
+  /** 当前正在生成的助手 ID（多面板模式下按面板隔离生成态可见性；undefined 表示无生成或未跟踪） */
+  private generatingAssistantId: string | undefined;
   private pendingToolContinuation: PendingToolContinuation | undefined;
   private abortController: AbortController | undefined;
   private abortReason: GenerationAbortReason | undefined;
@@ -76,6 +78,7 @@ export class ChatController {
   private modelOptionsCache: {
     options: ProviderModelOption[];
     version: number;
+    signature: string;
     map: Map<string, ProviderModelOption>;
   } | undefined;
   private readonly toolOrchestrator: ToolCallOrchestrator;
@@ -110,8 +113,8 @@ export class ChatController {
       },
       renderWebviewHtml: (webview) => getChatWebviewHtml(webview, this.extensionUri),
       handleWebviewMessage: (message, context) => this.handleWebviewMessage(message, context),
-      handlePanelDisposing: (panel) => {
-        if (this._isGenerating) {
+      handlePanelDisposing: (panel, assistantId) => {
+        if (assistantId && this._isGenerating && (!this.generatingAssistantId || this.generatingAssistantId === assistantId)) {
           this.stopGeneration('manual');
         }
         const timeoutHandle = this.streamStatePostTimers.get(panel);
@@ -138,6 +141,9 @@ export class ChatController {
         this._isGenerating = generating;
         safeSetContext('chatBuddyIsGenerating', generating);
       },
+      setGeneratingAssistantId: (assistantId) => {
+        this.generatingAssistantId = assistantId;
+      },
       getAbortController: () => this.abortController,
       setAbortController: (controller) => {
         this.abortController = controller;
@@ -163,6 +169,9 @@ export class ChatController {
         this._isGenerating = generating;
         safeSetContext('chatBuddyIsGenerating', generating);
       },
+      setGeneratingAssistantId: (assistantId) => {
+        this.generatingAssistantId = assistantId;
+      },
       getAbortController: () => this.abortController,
       setAbortController: (controller) => {
         this.abortController = controller;
@@ -175,6 +184,7 @@ export class ChatController {
         this.streamingEnabled = enabled;
       },
       ensureSession: (assistantId) => this.ensureSession(assistantId),
+      getSessionTempParams: (sessionId) => this.sessionTempParamsBySession[sessionId],
       resolveEffectiveProviderConfig: (settings, assistant, sessionId) =>
         this.resolveEffectiveProviderConfig(settings, assistant, sessionId),
       postMessage: (message, context) => this.postMessage(message, context),
@@ -205,13 +215,24 @@ export class ChatController {
 
   private getModelOptions(): ProviderModelOption[] {
     const currentVersion = this.repository.getVersion();
-    if (this.modelOptionsCache && this.modelOptionsCache.version === currentVersion) {
+    const currentSignature = this.computeModelOptionsSignature();
+    if (this.modelOptionsCache && this.modelOptionsCache.version === currentVersion && this.modelOptionsCache.signature === currentSignature) {
       return this.modelOptionsCache.options;
     }
     const options = this.repository.getModelOptions(false, this.getRuntimeStrings());
     const map = new Map(options.map(o => [o.ref, o]));
-    this.modelOptionsCache = { options, version: currentVersion, map };
+    this.modelOptionsCache = { options, version: currentVersion, signature: currentSignature, map };
     return options;
+  }
+
+
+  /**
+   * 计算 provider/model 配置签名，作为 modelOptionsCache 的补充失效条件。
+   * 即使 repository version 漏 bump，providers/models 列表变更也能让缓存失效，避免陈旧选项。
+   */
+  private computeModelOptionsSignature(): string {
+    const providers = this.repository.getSettings().providers;
+    return providers.map((p) => `${p.id}:${(p.models || []).map((m) => m.id).join(',')}`).join('|');
   }
 
   private resolveModelOption(modelRef: string | undefined): ProviderModelOption | undefined {
@@ -524,7 +545,7 @@ export class ChatController {
     }
   }
 
-  private ensureSession(assistantId: string): void {
+  private async ensureSession(assistantId: string): Promise<void> {
     const assistant = this.repository.getAssistantById(assistantId);
     if (!assistant || assistant.isDeleted) {
       return;
@@ -534,18 +555,18 @@ export class ChatController {
       this.createSessionForAssistant(assistantId);
       return;
     }
-    const selected = this.repository.getSelectedSession(assistantId);
+    const selected = await this.repository.getSelectedSession(assistantId);
     if (!selected) {
       this.repository.selectSession(assistantId, sessions[0].id);
     }
   }
 
-  private createSessionForAssistant(assistantId: string): string | undefined {
+  private async createSessionForAssistant(assistantId: string): Promise<string | undefined> {
     const assistant = this.repository.getAssistantById(assistantId);
     if (!assistant || assistant.isDeleted) {
       return undefined;
     }
-    const previousSessionId = this.repository.getSelectedSession(assistant.id)?.id;
+    const previousSessionId = (await this.repository.getSelectedSession(assistant.id))?.id;
     const created = this.repository.createSession(assistant.id, getDefaultSessionTitle(this.getLocale()));
     if (previousSessionId && previousSessionId !== created.id) {
       delete this.sessionTempModelRefBySession[previousSessionId];
@@ -586,18 +607,18 @@ export class ChatController {
     this.postMessage({ type: 'error', message }, context);
   }
 
-  private postStreamDelta(content: string, reasoning: string | undefined, context?: PanelMessageContext): void {
+  private async postStreamDelta(content: string, reasoning: string | undefined, context?: PanelMessageContext): Promise<void> {
     const targetPanel = this.getStateTargetPanel(context);
     if (!targetPanel) { return; }
     // 多面板模式下，优先使用生成上下文中绑定的 sessionId 定位目标消息，
     // 避免切换面板触发 setSelectedAssistant 后 stream delta 定位到错误会话（Bug 1）
     const boundSessionId = context?.sessionId;
-    let session: ReturnType<ChatStateRepository['getSelectedSession']>;
+    let session: Awaited<ReturnType<ChatStateRepository['getSelectedSession']>>;
     if (boundSessionId) {
-      session = this.repository.getSessionById(boundSessionId);
+      session = await this.repository.getSessionById(boundSessionId);
     } else {
       const assistant = this.repository.getSelectedAssistant();
-      session = assistant ? this.repository.getSelectedSession(assistant.id) : undefined;
+      session = assistant ? await this.repository.getSelectedSession(assistant.id) : undefined;
     }
     const lastMessage = session?.messages?.[session.messages.length - 1];
     if (!lastMessage || lastMessage.role !== 'assistant') { return; }
@@ -653,13 +674,13 @@ export class ChatController {
     this.toolOrchestrator.cancelPendingToolCalls(context);
   }
 
-  private buildPayload(error?: string, assistantIdOverride?: string): ChatStatePayload {
+  private async buildPayload(error?: string, assistantIdOverride?: string): Promise<ChatStatePayload> {
     const locale = this.getLocale();
-    const raw = this.stateCache.getBaseState(this._isGenerating);
+    const raw = await this.stateCache.getBaseState(this._isGenerating);
     const assistant =
       (assistantIdOverride ? this.repository.getAssistantById(assistantIdOverride) : undefined) ??
       this.repository.getSelectedAssistant();
-    const { sessions, selectedSession } = this.stateCache.getCachedSessions(assistant?.id || '');
+    const { sessions, selectedSession } = await this.stateCache.getCachedSessions(assistant?.id || '');
 
     syncSessionScopedState({
       assistantId: assistant?.id,
@@ -669,6 +690,11 @@ export class ChatController {
       sessionTempParamsBySession: this.sessionTempParamsBySession
     });
 
+    // 多面板生成态隔离：仅拥有当前生成的面板显示 isGenerating=true；
+    // 其他面板保持可交互（其发送会被路由层阻止并提示 generationBusy）。
+    // generatingAssistantId 未跟踪时回退为全局生成态（兼容 toolOrchestrator 路径）。
+    const isGeneratingForThisPanel =
+      this._isGenerating && (!this.generatingAssistantId || assistant?.id === this.generatingAssistantId);
     return withGenerationState(
       buildChatStatePayload({
         locale,
@@ -708,11 +734,11 @@ export class ChatController {
         streamingEnabled: this.streamingEnabled,
         error
       }),
-      this._isGenerating
+      isGeneratingForThisPanel
     );
   }
 
-  private postState(error?: string, context?: PanelMessageContext): void {
+  private async postState(error?: string, context?: PanelMessageContext): Promise<void> {
     const targetPanel = context?.panel ?? this.panelManager.getActivePanel();
     if (!targetPanel) {
       return;
@@ -724,7 +750,7 @@ export class ChatController {
       });
       return;
     }
-    const payload = this.buildPayload(error, context?.assistantId);
+    const payload = await this.buildPayload(error, context?.assistantId);
     const title = payload.selectedAssistant?.name?.trim() || payload.strings.chatPanelTitle;
     targetPanel.title = title;
     targetPanel.iconPath = getPanelIconPath(payload.selectedAssistant?.avatar ?? 'account');
@@ -776,9 +802,7 @@ export class ChatController {
 
   private handleModalResult(id: string, result: import('./modalTypes').ModalResult): void {
     // 将 modalResult 转发给 VscodeAdapter 的 modal 服务
-    if (this.vscodeServices && 'handleModalResult' in this.vscodeServices) {
-      (this.vscodeServices as any).handleModalResult({ type: 'modalResult', id, result });
-    }
+    this.vscodeServices.handleModalResult({ type: 'modalResult', id, result });
   }
 
   private static readonly IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg']);

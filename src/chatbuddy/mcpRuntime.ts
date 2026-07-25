@@ -542,6 +542,8 @@ export class McpRuntime {
       onAbort = () => reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
       signal.addEventListener('abort', onAbort, { once: true });
     });
+    // 预防 signal abort 后原 promise 的异步 rejection 变成未处理异常（如 MCP 工具超时仍触发）
+    promise.catch(() => undefined);
     return Promise.race([promise, abortPromise]).finally(() => {
       if (onAbort) {
         signal.removeEventListener('abort', onAbort);
@@ -648,7 +650,7 @@ export class McpRuntime {
       const transport = new StdioClientTransport({
         command,
         args,
-        cwd: server.cwd.trim() || undefined,
+        cwd: server.cwd?.trim() || undefined,
         env: {
           ...getInheritedEnv(),
           ...toRecord(server.env)
@@ -658,7 +660,7 @@ export class McpRuntime {
       return transport;
     }
 
-    if (!server.url.trim()) {
+    if (!server.url?.trim()) {
       throw new Error(`MCP server ${server.name} is missing URL.`);
     }
 

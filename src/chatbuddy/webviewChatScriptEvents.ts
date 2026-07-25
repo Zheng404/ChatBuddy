@@ -26,6 +26,12 @@ export function getChatEventScript(): string {
           const wasGenerating = state.isGenerating;
           const optimisticResolved = reconcileOptimisticSend(message.payload);
           state = message.payload;
+          // 同步 CustomSelect 组件的 i18n 文案（placeholder/搜索/空态）
+          window.__chatBuddyCustomSelectI18n = {
+            placeholder: state.strings?.selectPlaceholder,
+            searchPlaceholder: state.strings?.selectSearchPlaceholder,
+            emptyText: state.strings?.selectNoMatches
+          };
           const editStateChanged = syncMessageEditState();
           if (!state.awaitingToolContinuation) {
             toolContinuationActionPending = false;
@@ -157,15 +163,7 @@ export function getChatEventScript(): string {
         vscode.postMessage({ type: 'setStreaming', enabled: !!dom.streamingToggle.checked });
       });
 
-      dom.tempModelSelect.addEventListener('change', () => {
-        if (!state.canChat) {
-          return;
-        }
-        const selectedModelRef = String(dom.tempModelSelect.value || '').trim();
-        const assistantModelRef = String(state.selectedAssistant?.modelRef || '').trim();
-        const nextTempModelRef = selectedModelRef && selectedModelRef !== assistantModelRef ? selectedModelRef : '';
-        vscode.postMessage({ type: 'setSessionTempModel', modelRef: nextTempModelRef });
-      });
+      // tempModelSelect change is handled by CustomSelect onChange in renderComposer.
 
       // 临时参数面板
       function collectTempParams() {

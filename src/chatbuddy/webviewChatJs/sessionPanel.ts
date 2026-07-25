@@ -276,7 +276,7 @@ export function getSessionPanelScript(): string {
       actionsDiv.className = 'session-panel-item-actions';
 
       var renameBtn = document.createElement('button');
-      renameBtn.className = 'session-panel-action-btn';
+      renameBtn.className = 'icon-button';
       renameBtn.title = (state.strings && state.strings.rename) || 'Rename';
       renameBtn.setAttribute('aria-label', (state.strings && state.strings.rename) || 'Rename');
       var renameIcon = document.createElement('span');
@@ -284,13 +284,13 @@ export function getSessionPanelScript(): string {
       renameBtn.appendChild(renameIcon);
 
       var exportBtn = document.createElement('button');
-      exportBtn.className = 'session-panel-action-btn';
+      exportBtn.className = 'icon-button';
       exportBtn.title = (state.strings && state.strings.exportSessionAction) || 'Export Session';
       exportBtn.setAttribute('aria-label', (state.strings && state.strings.exportSessionAction) || 'Export Session');
       exportBtn.appendChild(document.createElement('span')).className = 'codicon codicon-export';
 
       var deleteBtn = document.createElement('button');
-      deleteBtn.className = 'session-panel-action-btn session-panel-action-btn-danger';
+      deleteBtn.className = 'icon-button danger';
       deleteBtn.title = (state.strings && state.strings.delete) || 'Delete';
       deleteBtn.setAttribute('aria-label', (state.strings && state.strings.delete) || 'Delete');
       deleteBtn.appendChild(document.createElement('span')).className = 'codicon codicon-trash';

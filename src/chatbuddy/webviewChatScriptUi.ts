@@ -4,43 +4,15 @@
  * 提供输入框管理、消息渲染、工具栏交互、会话面板切换、
  * 模型选择下拉、图片粘贴和 Toast 显示等 UI 交互逻辑。
  */
+import { getMessageDigestScript } from './webviewPureScripts';
+
 export function getChatUiScript(): string {
   return `
       function getSelectedAssistantAvatar() {
         return normalizeCodicon(state.selectedAssistant?.avatar || 'account');
       }
 
-      function messageDigest(message) {
-        if (!message) {
-          return '';
-        }
-        const content = String(message.content || '');
-        const reasoning = String(message.reasoning || '');
-        const toolRoundsDigest = Array.isArray(message.toolRounds)
-          ? String(message.toolRounds.length) + ':' + message.toolRounds.map(function(r) {
-              return String((r.calls || []).length) + '|' + (r.calls || []).map(function(c) { return c.name || ''; }).join(',');
-            }).join(';')
-          : '';
-        const imagesDigest = Array.isArray(message.images)
-          ? String(message.images.length)
-          : '';
-        const filesDigest = Array.isArray(message.files)
-          ? String(message.files.length) + ':' + message.files.map(function(f) { return f.name || ''; }).join(',')
-          : '';
-        return [
-          String(message.id || ''),
-          String(message.role || ''),
-          String(content.length),
-          content.slice(-80),
-          String(reasoning.length),
-          reasoning.slice(-80),
-          String(message.timestamp || ''),
-          String(message.model || ''),
-          imagesDigest,
-          filesDigest,
-          toolRoundsDigest
-        ].join('~');
-      }
+      ${getMessageDigestScript()}
 
       function buildSessionSyncMarker(payload) {
         const session = payload?.selectedSession;
@@ -343,18 +315,18 @@ export function getChatUiScript(): string {
           ? ''
           : state.canChat ? '' +
           '<div class="message-meta-actions">' +
-            '<button class="message-action-btn" type="button" data-msg-action="view-raw" data-id="' + escapeHtml(message.id) + '" title="' + escapeHtml(state.strings.viewRawTextAction || '') + '">' + icons.rawText + '</button>' +
+            '<button class="icon-button" type="button" data-msg-action="view-raw" data-id="' + escapeHtml(message.id) + '" title="' + escapeHtml(state.strings.viewRawTextAction || '') + '">' + icons.rawText + '</button>' +
             (message.id === latestAssistantId && message.role === 'assistant'
-              ? '<button class="message-action-btn" type="button" data-msg-action="regenerate-reply" data-id="' + escapeHtml(message.id) + '" title="' + escapeHtml(state.strings.regenerateReplyAction || '') + '">' + icons.regenerateReply + '</button>'
+              ? '<button class="icon-button" type="button" data-msg-action="regenerate-reply" data-id="' + escapeHtml(message.id) + '" title="' + escapeHtml(state.strings.regenerateReplyAction || '') + '">' + icons.regenerateReply + '</button>'
               : '') +
             (message.role === 'user'
-              ? '<button class="message-action-btn" type="button" data-msg-action="edit-message" data-id="' + escapeHtml(message.id) + '" title="' + escapeHtml(state.strings.editMessageAction || '') + '">' + icons.edit + '</button>'
+              ? '<button class="icon-button" type="button" data-msg-action="edit-message" data-id="' + escapeHtml(message.id) + '" title="' + escapeHtml(state.strings.editMessageAction || '') + '">' + icons.edit + '</button>'
               : '') +
             (message.role !== 'system'
-              ? '<button class="message-action-btn" type="button" data-msg-action="regenerate-from" data-id="' + escapeHtml(message.id) + '" title="' + escapeHtml(state.strings.regenerateFromMessageAction || '') + '">' + icons.regenerateFrom + '</button>'
+              ? '<button class="icon-button" type="button" data-msg-action="regenerate-from" data-id="' + escapeHtml(message.id) + '" title="' + escapeHtml(state.strings.regenerateFromMessageAction || '') + '">' + icons.regenerateFrom + '</button>'
               : '') +
-            '<button class="message-action-btn" type="button" data-msg-action="copy-message" data-id="' + escapeHtml(message.id) + '" title="' + escapeHtml(state.strings.copyMessageAction || '') + '">' + icons.copy + '</button>' +
-            '<button class="message-action-btn" type="button" data-msg-action="delete-message" data-id="' + escapeHtml(message.id) + '" title="' + escapeHtml(state.strings.deleteMessageAction || '') + '">' + icons.delete + '</button>' +
+            '<button class="icon-button" type="button" data-msg-action="copy-message" data-id="' + escapeHtml(message.id) + '" title="' + escapeHtml(state.strings.copyMessageAction || '') + '">' + icons.copy + '</button>' +
+            '<button class="icon-button" type="button" data-msg-action="delete-message" data-id="' + escapeHtml(message.id) + '" title="' + escapeHtml(state.strings.deleteMessageAction || '') + '">' + icons.delete + '</button>' +
           '</div>'
           : '';
         return '' +
@@ -480,14 +452,27 @@ export function getChatUiScript(): string {
         if (activeModelRef && !modelMap.has(activeModelRef)) {
           modelMap.set(activeModelRef, assistantModelLabel);
         }
-        dom.tempModelSelect.textContent = '';
-        Array.from(modelMap.entries()).forEach(([ref, label]) => {
-          var option = document.createElement('option');
-          option.value = ref;
-          option.textContent = label;
-          dom.tempModelSelect.appendChild(option);
-        });
-        dom.tempModelSelect.value = activeModelRef;
+
+        const tempModelItems = Array.from(modelMap.entries()).map(([ref, label]) => ({ value: ref, label: label }));
+        if (window.__tempModelSelect) {
+          window.__tempModelSelect.setItems(tempModelItems);
+          window.__tempModelSelect.setValue(activeModelRef);
+        } else if (dom.tempModelSelect && window.CustomSelect) {
+          window.__tempModelSelect = new CustomSelect(dom.tempModelSelect, {
+            items: tempModelItems,
+            value: activeModelRef,
+            placeholder: '-',
+            searchable: true,
+            onChange: function(value) {
+              if (!state.canChat) {
+                return;
+              }
+              const selectedModelRef = String(value || '').trim();
+              const nextTempModelRef = selectedModelRef && selectedModelRef !== assistantModelRef ? selectedModelRef : '';
+              vscode.postMessage({ type: 'setSessionTempModel', modelRef: nextTempModelRef });
+            }
+          });
+        }
 
         dom.composerInput.placeholder = state.canChat
           ? state.strings.composerPlaceholder
@@ -578,10 +563,12 @@ export function getChatUiScript(): string {
         dom.tempParamsFrequency.placeholder = assistant.frequencyPenalty !== undefined ? String(assistant.frequencyPenalty) : '';
         dom.tempParamsBtn.disabled = !state.canChat || isBusy;
         const activeLabel = modelMap.get(activeModelRef) || assistantModelLabel;
+        if (window.__tempModelSelect) {
+          window.__tempModelSelect.setDisabled(!state.canChat || isBusy);
+        }
         dom.tempModelSelect.title = state.strings.model + ': ' + activeLabel;
         dom.streamingToggle.checked = !!state.streaming;
         dom.composerInput.disabled = !state.canChat;
-        dom.tempModelSelect.disabled = !state.canChat || isBusy;
         dom.streamingToggle.disabled = !state.canChat || isBusy;
         // 发送/停止按钮合二为一：生成中显示停止，否则显示发送
         if (state.isGenerating) {
@@ -613,6 +600,9 @@ export function getChatUiScript(): string {
           dom.sendBtn.disabled = !state.canChat;
         }
         dom.clearBtn.title = isEditingMessage ? (state.strings.cancelAction || '') : (state.strings.clearSessionAction || '');
+        if (dom.searchBtn) { dom.searchBtn.title = state.strings.searchMessagesAction || ''; }
+        if (dom.attachFileBtn) { dom.attachFileBtn.title = state.strings.attachFileAction || ''; }
+        if (dom.attachImageBtn) { dom.attachImageBtn.title = state.strings.attachImageAction || ''; }
         dom.clearBtn.disabled = isEditingMessage
           ? false
           : (!state.canChat || isBusy || !state.selectedSession?.messages?.length);

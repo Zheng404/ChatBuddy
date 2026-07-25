@@ -15,7 +15,7 @@ export function getChatBodyHtml(): string {
           <div class="session-panel-resize" id="sessionPanelResize"></div>
           <div class="session-panel-header">
             <span class="session-panel-title" id="sessionPanelTitle"></span>
-            <button class="action-btn-icon" id="sessionPanelCloseBtn" type="button">
+            <button class="icon-button" id="sessionPanelCloseBtn" type="button">
               <span class="codicon codicon-close"></span>
             </button>
           </div>
@@ -27,7 +27,7 @@ export function getChatBodyHtml(): string {
           </div>
           <div class="session-panel-list" id="sessionPanelList"></div>
           <div class="session-panel-footer">
-            <button class="action-btn-icon" id="sessionPanelNewBtn" type="button" title="">
+            <button class="icon-button" id="sessionPanelNewBtn" type="button" title="">
               <span class="codicon codicon-add"></span>
             </button>
           </div>
@@ -51,12 +51,12 @@ export function getChatBodyHtml(): string {
           <div class="composer-box">
             <div class="composer-toolbar" id="composerToolbar">
               <div class="composer-toolbar-left">
-                <button class="action-btn-icon" id="sessionPanelToggleBtn" type="button"><span class="codicon codicon-list-tree"></span></button>
-                <button class="action-btn-icon" id="clearBtn" type="button"><span class="codicon codicon-clear-all"></span></button>
-                <button class="action-btn-icon" id="searchBtn" type="button" title="Search (Ctrl+F)"><span class="codicon codicon-search"></span></button>
-                <button class="action-btn-icon" id="attachFileBtn" type="button" title="Attach file"><span class="codicon codicon-file-add"></span></button>
-                <button class="action-btn-icon" id="attachImageBtn" type="button" title="Attach image"><span class="codicon codicon-device-camera"></span></button>
-                <button class="action-btn-icon temp-params-toggle" id="tempParamsBtn" type="button"><span class="codicon codicon-settings-gear"></span></button>
+                <button class="icon-button padded" id="sessionPanelToggleBtn" type="button"><span class="codicon codicon-list-tree"></span></button>
+                <button class="icon-button padded" id="clearBtn" type="button"><span class="codicon codicon-clear-all"></span></button>
+                <button class="icon-button padded" id="searchBtn" type="button" title=""><span class="codicon codicon-search"></span></button>
+                <button class="icon-button padded" id="attachFileBtn" type="button" title=""><span class="codicon codicon-file-add"></span></button>
+                <button class="icon-button padded" id="attachImageBtn" type="button" title=""><span class="codicon codicon-device-camera"></span></button>
+                <button class="icon-button padded temp-params-toggle" id="tempParamsBtn" type="button"><span class="codicon codicon-settings-gear"></span></button>
                 <span class="chip temp-chip" id="tempParamsChip"></span>
               </div>
               <div class="composer-toolbar-right">
@@ -72,13 +72,13 @@ export function getChatBodyHtml(): string {
             <textarea class="composer-textarea" id="composerInput"></textarea>
             <div class="composer-actions">
               <div class="composer-inline-controls">
-                <select id="tempModelSelect" class="model-select"></select>
+                <div class="custom-select model-select" id="tempModelSelect"></div>
                 <span class="chip temp-chip" id="tempModelChip"></span>
                 <span class="chip temp-chip" id="tempParamsChipInline"></span>
                 <div class="temp-params-popup" id="tempParamsPopup">
                   <div class="temp-params-popup-header">
                     <span id="tempParamsTitle"></span>
-                    <button class="action-btn-icon" id="tempParamsResetBtn" type="button"><span class="codicon codicon-discard"></span></button>
+                    <button class="icon-button" id="tempParamsResetBtn" type="button"><span class="codicon codicon-discard"></span></button>
                   </div>
                   <div class="temp-params-popup-body">
                     <label class="temp-params-field"><span id="tempParamsTempLabel"></span><input type="number" id="tempParamsTemp" step="0.1" min="0" max="2"></label>
