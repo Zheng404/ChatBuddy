@@ -79,236 +79,172 @@ function cleanupStaleDeletedIds(): void {
 
 // ─── 消息处理器 ──────────────────────────────────────────────────────
 
+// ─── 消息处理 dispatch 表 ────────────────────────────────────────────
+// 表驱动路由：每个消息类型映射到独立 handler（替代原 34-case 巨大 switch，圈复杂度 60 → <10）。
+// 定义处按消息变体精确收窄参数类型；查找处的断言是异构 dispatch 表的标准模式。
+
+type SettingsMessageHandlerFn = (
+  message: SettingsCenterMessage,
+  deps: SettingsMessageHandlerDeps
+) => Promise<void> | void;
+
+type SettingsMessageHandlerTable = {
+  [K in SettingsCenterMessage['type']]?: (
+    message: Extract<SettingsCenterMessage, { type: K }>,
+    deps: SettingsMessageHandlerDeps
+  ) => Promise<void> | void;
+};
+
+/** 数据导入/导出动作的统一包装：try/catch + notice 推送 */
+async function runDataAction(
+  action: () => Promise<SettingsActionResult | undefined> | SettingsActionResult | undefined,
+  deps: SettingsMessageHandlerDeps,
+  errorLog: string
+): Promise<void> {
+  try {
+    const result = await action();
+    if (result?.notice) {
+      deps.postState(result.notice, result.tone ?? 'success');
+    }
+  } catch (err) {
+    warn(errorLog, err);
+    deps.postState(deps.getStrings().unknownError, 'error');
+  }
+}
+
+const settingsMessageHandlers: SettingsMessageHandlerTable = {
+  ready: (_message, deps) => {
+    deps.postState();
+  },
+  switchSection: () => {
+    // Note: activeSection 更新由调用方处理
+  },
+  saveLocale: (message, deps) => {
+    const next = { ...deps.repository.getSettings(), locale: message.payload.locale };
+    deps.onSave(next);
+    deps.postState(deps.getStrings().localeSaved, 'success');
+  },
+  saveSendShortcut: (message, deps) => {
+    const validShortcuts = ['enter', 'ctrlEnter', 'shiftEnter'] as const;
+    const raw = message.payload.sendShortcut;
+    const sendShortcut = validShortcuts.includes(raw) ? raw : 'enter';
+    const next: ChatBuddySettings = { ...deps.repository.getSettings(), sendShortcut };
+    deps.onSave(next);
+    deps.postState(deps.getStrings().sendShortcutSaved, 'success');
+  },
+  saveChatTabMode: (message, deps) => {
+    const chatTabMode = message.payload.chatTabMode === 'multi' ? 'multi' : 'single';
+    const next: ChatBuddySettings = { ...deps.repository.getSettings(), chatTabMode };
+    deps.onSave(next);
+    deps.postState(deps.getStrings().chatTabModeSaved, 'success');
+  },
+  saveTimeout: (message, deps) => {
+    const timeoutMs = message.payload.timeoutMs === 0 ? 0 : Math.max(5000, Math.min(300000, message.payload.timeoutMs || 300000));
+    const next: ChatBuddySettings = { ...deps.repository.getSettings(), timeoutMs };
+    deps.onSave(next);
+    deps.postState(deps.getStrings().timeoutSaved, 'success');
+  },
+  saveDefaultAssistant: (message, deps) => {
+    const current = deps.repository.getSettings();
+    deps.onSave({
+      ...current,
+      defaultModels: {
+        ...current.defaultModels,
+        assistant: parseModelRef(message.payload.assistant.trim())
+      }
+    });
+    deps.postState(deps.getStrings().defaultAssistantModelSaved, 'success');
+  },
+  saveDefaultTitleSummary: (message, deps) => {
+    const current = deps.repository.getSettings();
+    deps.onSave({
+      ...current,
+      defaultModels: {
+        ...current.defaultModels,
+        titleSummary: parseModelRef(message.payload.titleSummary.trim()) || undefined
+      }
+    });
+    deps.postState(deps.getStrings().defaultTitleSummaryModelSaved, 'success');
+  },
+  saveTitleSummaryPrompt: (message, deps) => {
+    const current = deps.repository.getSettings();
+    deps.onSave({
+      ...current,
+      defaultModels: {
+        ...current.defaultModels,
+        titleSummaryPrompt: message.payload.titleSummaryPrompt.trim() || undefined
+      }
+    });
+    deps.postState(deps.getStrings().defaultTitleSummaryPromptSaved, 'success');
+  },
+  saveMcpServers: (message, deps) => {
+    cleanupStaleDeletedIds();
+    const current = deps.repository.getSettings();
+    // 过滤已删除的 MCP server，防止竞态重建
+    const rawPayload = message.payload;
+    const filteredPayload = Array.isArray(rawPayload)
+      ? rawPayload.filter((s: { id: string }) => !recentlyDeletedMcpServerIds.has(s.id))
+      : { ...rawPayload, servers: rawPayload.servers.filter((s: { id: string }) => !recentlyDeletedMcpServerIds.has(s.id)) };
+    deps.onSave(normalizeMcpServers(filteredPayload, current));
+    deps.postState(deps.getStrings().mcpSettingsSaved, 'success');
+  },
+  saveMcpToolRounds: (message, deps) => {
+    const current = deps.repository.getSettings();
+    const next = normalizeMcpToolRounds(message.payload, current);
+    deps.onSave(next);
+    deps.postState(deps.getStrings().mcpSettingsSaved, 'success');
+  },
+  requestAddMcpGroup: (_message, deps) => handleRequestAddMcpGroup(deps),
+  requestDeleteMcpGroup: handleRequestDeleteMcpGroup,
+  probeMcpServers: (_message, deps) => {
+    void deps.probeAllMcpServers().catch((err) => { warn('[Settings] MCP probe failed:', err); });
+  },
+  testMcpServer: (message, deps) => {
+    void deps.probeSingleMcpServer(message.payload.server).catch((err) => { warn('[Settings] MCP server probe failed:', err); });
+  },
+  saveProvider: handleSaveProvider,
+  toggleProviderEnabled: handleToggleProviderEnabled,
+  deleteProvider: handleDeleteProvider,
+  deleteMcpServer: handleDeleteMcpServer,
+  testConnection: handleTestConnection,
+  fetchModels: handleFetchModels,
+  reset: async (message, deps) => {
+    const confirmed = await deps.onReset(message.skipConfirm);
+    if (confirmed) {
+      deps.postState(deps.getStrings().resetDataDone, 'success');
+    }
+  },
+  exportData: (_message, deps) => runDataAction(() => deps.onExportData(), deps, 'Error exporting data:'),
+  importData: (message, deps) => runDataAction(() => deps.onImportData(message.skipConfirm), deps, 'Error importing data:'),
+  importLegacyData: (message, deps) => runDataAction(() => deps.onImportLegacyData(message.skipConfirm), deps, 'Error importing legacy data:'),
+  selectiveExport: (message, deps) =>
+    runDataAction(() => deps.onSelectiveExport(message.payload.categories), deps, 'Error in selective export:'),
+  deleteTemplate: handleDeleteTemplate,
+  renameTemplate: handleRenameTemplate,
+  browseBackupDir: (_message, deps) => handleBrowseBackupDir(deps),
+  saveLocalBackupSettings: (message, deps) => {
+    const current = deps.repository.getSettings();
+    deps.onSave({ ...current, localBackup: { ...message.payload } });
+    deps.onBackupSettingsChanged?.();
+    deps.postState(deps.getStrings().backupSettingsSaved, 'success');
+  },
+  triggerLocalBackup: (_message, deps) => handleTriggerLocalBackup(deps),
+  restoreLocalBackup: handleRestoreLocalBackup,
+  deleteLocalBackup: handleDeleteLocalBackup,
+  refreshBackupList: (_message, deps) => handleRefreshBackupList(deps)
+};
+
 export async function handleSettingsMessage(
   message: SettingsCenterMessage,
   deps: SettingsMessageHandlerDeps
 ): Promise<void> {
   cleanupStaleDeletedIds();
-  switch (message.type) {
-    case 'ready': {
-      deps.postState();
-      return;
-    }
-    case 'switchSection': {
-      // Note: activeSection 更新由调用方处理
-      return;
-    }
-    case 'saveLocale': {
-      const next = { ...deps.repository.getSettings(), locale: message.payload.locale };
-      deps.onSave(next);
-      deps.postState(deps.getStrings().localeSaved, 'success');
-      return;
-    }
-    case 'saveSendShortcut': {
-      const validShortcuts = ['enter', 'ctrlEnter', 'shiftEnter'] as const;
-      const raw = message.payload.sendShortcut;
-      const sendShortcut = validShortcuts.includes(raw) ? raw : 'enter';
-      const next: ChatBuddySettings = { ...deps.repository.getSettings(), sendShortcut };
-      deps.onSave(next);
-      deps.postState(deps.getStrings().sendShortcutSaved, 'success');
-      return;
-    }
-    case 'saveChatTabMode': {
-      const chatTabMode = message.payload.chatTabMode === 'multi' ? 'multi' : 'single';
-      const next: ChatBuddySettings = { ...deps.repository.getSettings(), chatTabMode };
-      deps.onSave(next);
-      deps.postState(deps.getStrings().chatTabModeSaved, 'success');
-      return;
-    }
-    case 'saveTimeout': {
-      const timeoutMs = message.payload.timeoutMs === 0 ? 0 : Math.max(5000, Math.min(300000, message.payload.timeoutMs || 300000));
-      const next: ChatBuddySettings = { ...deps.repository.getSettings(), timeoutMs };
-      deps.onSave(next);
-      deps.postState(deps.getStrings().timeoutSaved, 'success');
-      return;
-    }
-    case 'saveDefaultAssistant': {
-      const current = deps.repository.getSettings();
-      deps.onSave({
-        ...current,
-        defaultModels: {
-          ...current.defaultModels,
-          assistant: parseModelRef(message.payload.assistant.trim())
-        }
-      });
-      deps.postState(deps.getStrings().defaultAssistantModelSaved, 'success');
-      return;
-    }
-    case 'saveDefaultTitleSummary': {
-      const current = deps.repository.getSettings();
-      deps.onSave({
-        ...current,
-        defaultModels: {
-          ...current.defaultModels,
-          titleSummary: parseModelRef(message.payload.titleSummary.trim()) || undefined
-        }
-      });
-      deps.postState(deps.getStrings().defaultTitleSummaryModelSaved, 'success');
-      return;
-    }
-    case 'saveTitleSummaryPrompt': {
-      const current = deps.repository.getSettings();
-      deps.onSave({
-        ...current,
-        defaultModels: {
-          ...current.defaultModels,
-          titleSummaryPrompt: message.payload.titleSummaryPrompt.trim() || undefined
-        }
-      });
-      deps.postState(deps.getStrings().defaultTitleSummaryPromptSaved, 'success');
-      return;
-    }
-    case 'saveMcpServers': {
-      cleanupStaleDeletedIds();
-      const current = deps.repository.getSettings();
-      // 过滤已删除的 MCP server，防止竞态重建
-      const rawPayload = message.payload;
-      const filteredPayload = Array.isArray(rawPayload)
-        ? rawPayload.filter((s: { id: string }) => !recentlyDeletedMcpServerIds.has(s.id))
-        : { ...rawPayload, servers: rawPayload.servers.filter((s: { id: string }) => !recentlyDeletedMcpServerIds.has(s.id)) };
-      deps.onSave(normalizeMcpServers(filteredPayload, current));
-      deps.postState(deps.getStrings().mcpSettingsSaved, 'success');
-      return;
-    }
-    case 'saveMcpToolRounds': {
-      const current = deps.repository.getSettings();
-      const next = normalizeMcpToolRounds(message.payload, current);
-      deps.onSave(next);
-      deps.postState(deps.getStrings().mcpSettingsSaved, 'success');
-      return;
-    }
-    case 'requestAddMcpGroup': {
-      await handleRequestAddMcpGroup(deps);
-      return;
-    }
-    case 'requestDeleteMcpGroup': {
-      await handleRequestDeleteMcpGroup(message, deps);
-      return;
-    }
-    case 'probeMcpServers': {
-      void deps.probeAllMcpServers().catch((err) => { warn('[Settings] MCP probe failed:', err); });
-      return;
-    }
-    case 'testMcpServer': {
-      void deps.probeSingleMcpServer(message.payload.server).catch((err) => { warn('[Settings] MCP server probe failed:', err); });
-      return;
-    }
-    case 'saveProvider': {
-      await handleSaveProvider(message, deps);
-      return;
-    }
-    case 'toggleProviderEnabled': {
-      await handleToggleProviderEnabled(message, deps);
-      return;
-    }
-    case 'deleteProvider': {
-      await handleDeleteProvider(message, deps);
-      return;
-    }
-    case 'deleteMcpServer': {
-      await handleDeleteMcpServer(message, deps);
-      return;
-    }
-    case 'testConnection': {
-      await handleTestConnection(message, deps);
-      return;
-    }
-    case 'fetchModels': {
-      await handleFetchModels(message, deps);
-      return;
-    }
-    case 'reset': {
-      const confirmed = await deps.onReset(message.skipConfirm);
-      if (confirmed) {
-        deps.postState(deps.getStrings().resetDataDone, 'success');
-      }
-      return;
-    }
-    case 'exportData': {
-      try {
-        const result = await deps.onExportData();
-        if (result?.notice) {
-          deps.postState(result.notice, result.tone ?? 'success');
-        }
-      } catch (err) {
-        warn('Error exporting data:', err);
-        deps.postState(deps.getStrings().unknownError, 'error');
-      }
-      return;
-    }
-    case 'importData': {
-      try {
-        const result = await deps.onImportData(message.skipConfirm);
-        if (result?.notice) {
-          deps.postState(result.notice, result.tone ?? 'success');
-        }
-      } catch (err) {
-        warn('Error importing data:', err);
-        deps.postState(deps.getStrings().unknownError, 'error');
-      }
-      return;
-    }
-    case 'importLegacyData': {
-      try {
-        const result = await deps.onImportLegacyData(message.skipConfirm);
-        if (result?.notice) {
-          deps.postState(result.notice, result.tone ?? 'success');
-        }
-      } catch (err) {
-        warn('Error importing legacy data:', err);
-        deps.postState(deps.getStrings().unknownError, 'error');
-      }
-      return;
-    }
-    case 'selectiveExport': {
-      try {
-        const categories = message.payload.categories;
-        const result = await deps.onSelectiveExport(categories);
-        if (result?.notice) {
-          deps.postState(result.notice, result.tone ?? 'success');
-        }
-      } catch (err) {
-        warn('Error in selective export:', err);
-        deps.postState(deps.getStrings().unknownError, 'error');
-      }
-      return;
-    }
-    case 'deleteTemplate': {
-      await handleDeleteTemplate(message, deps);
-      return;
-    }
-    case 'renameTemplate': {
-      await handleRenameTemplate(message, deps);
-      return;
-    }
-    case 'browseBackupDir': {
-      await handleBrowseBackupDir(deps);
-      return;
-    }
-    case 'saveLocalBackupSettings': {
-      const current = deps.repository.getSettings();
-      deps.onSave({ ...current, localBackup: { ...message.payload } });
-      deps.onBackupSettingsChanged?.();
-      deps.postState(deps.getStrings().backupSettingsSaved, 'success');
-      return;
-    }
-    case 'triggerLocalBackup': {
-      await handleTriggerLocalBackup(deps);
-      return;
-    }
-    case 'restoreLocalBackup': {
-      await handleRestoreLocalBackup(message, deps);
-      return;
-    }
-    case 'deleteLocalBackup': {
-      await handleDeleteLocalBackup(message, deps);
-      return;
-    }
-    case 'refreshBackupList': {
-      await handleRefreshBackupList(deps);
-      return;
-    }
+  const handler = settingsMessageHandlers[message.type] as unknown as SettingsMessageHandlerFn | undefined;
+  if (!handler) {
+    warn('[Settings] Unknown settings message type:', (message as { type?: unknown })?.type);
+    return;
   }
+  await handler(message, deps);
 }
 
 // ─── 提取的复杂 case 处理函数 ──────────────────────────────────────
@@ -322,7 +258,8 @@ async function handleRequestAddMcpGroup(deps: SettingsMessageHandlerDeps): Promi
     defaultValue: 'New Group',
     validation: {
       required: true
-    }
+    },
+    targetView: 'chatbuddy.settingsCenter'
   });
   if (input?.trim()) {
     deps.postMessage({ type: 'mcpGroupAdded', payload: { name: input.trim() } });
@@ -393,7 +330,8 @@ async function handleToggleProviderEnabled(
         {
           title: strings.disableProviderAction,
           confirmLabel: strings.disableProviderAction,
-          cancelLabel: strings.cancelAction
+          cancelLabel: strings.cancelAction,
+          targetView: 'chatbuddy.settingsCenter'
         }
       );
       if (confirmDisable !== 'confirm') {
@@ -436,7 +374,8 @@ async function handleDeleteProvider(
       {
         title: strings.deleteProviderAction,
         confirmLabel: strings.deleteProviderAction,
-        cancelLabel: strings.cancelAction
+        cancelLabel: strings.cancelAction,
+        targetView: 'chatbuddy.settingsCenter'
       }
     );
     if (confirmDelete !== 'confirm') {
@@ -484,7 +423,8 @@ async function handleDeleteMcpServer(
       {
         title: strings.mcpDeleteServerAction || 'Delete',
         confirmLabel: strings.mcpDeleteServerAction || 'Delete',
-        cancelLabel: strings.cancelAction
+        cancelLabel: strings.cancelAction,
+        targetView: 'chatbuddy.settingsCenter'
       }
     );
     if (confirmDelete !== 'confirm') {
@@ -620,7 +560,8 @@ async function handleDeleteTemplate(
       {
         title: strings.deleteAction || 'Delete',
         confirmLabel: strings.deleteAction || 'Delete',
-        cancelLabel: strings.cancelAction
+        cancelLabel: strings.cancelAction,
+        targetView: 'chatbuddy.settingsCenter'
       }
     );
     if (confirmDelete !== 'confirm') {
@@ -644,7 +585,8 @@ async function handleRenameTemplate(
       defaultValue: message.currentName || '',
       validation: {
         required: true
-      }
+      },
+      targetView: 'chatbuddy.settingsCenter'
     });
     if (!input) {
       return;

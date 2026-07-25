@@ -1,41 +1,19 @@
 /**
  * 设置中心 Modal 弹窗样式。
  *
- * 从 settingsCenterStyles.ts 中提取的模态框、fetch models 加载等样式。
+ * 设置中心专用的 Modal 业务样式（Fetch Models、Provider Template 等）。
+ * Modal 基础结构统一由 webviewModalTheme.ts 的 SHARED_MODAL_STYLE 提供。
  */
+import { SHARED_MODAL_STYLE } from './webviewModalTheme';
+
 export function getSettingsCenterModalCss(): string {
-  return `
-      .modal-backdrop {
-        position: fixed;
-        inset: 0;
-        background: color-mix(in srgb, var(--bg) 48%, black 52%);
-        display: none;
-        align-items: center;
-        justify-content: center;
-        padding: 24px;
-        z-index: 999;
-      }
-
-      .modal-backdrop.visible {
-        display: flex;
-      }
-
-      .modal-card {
-        width: min(520px, 100%);
-        border: 1px solid var(--border);
-        border-radius: var(--radius-xl);
-        background: var(--bg);
-        padding: 16px;
-        display: grid;
-        gap: 12px;
-      }
-
+  return `${SHARED_MODAL_STYLE}
       .modal-card-wide {
         width: min(780px, 100%);
       }
 
-      .modal-header {
-        margin-bottom: 0;
+      .modal-card-manual {
+        width: min(640px, 100%);
       }
 
       .modal-header-copy {
@@ -94,6 +72,13 @@ export function getSettingsCenterModalCss(): string {
         word-break: break-word;
       }
 
+      .modal-header-actions {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-shrink: 0;
+      }
+
       .fetch-model-row {
         display: grid;
         grid-template-columns: minmax(0, 1fr) auto;
@@ -113,19 +98,6 @@ export function getSettingsCenterModalCss(): string {
         padding: 6px 12px;
       }
 
-      .modal-title {
-        margin: 0;
-        font-size: 14px;
-        font-weight: 700;
-      }
-
-      .modal-copy {
-        margin: 0;
-        color: var(--muted);
-        font-size: 12px;
-        line-height: 1.5;
-      }
-
       @keyframes settings-modal-spin {
         to {
           transform: rotate(360deg);
@@ -142,11 +114,11 @@ export function getSettingsCenterModalCss(): string {
 
       .provider-template-card {
         border: 1px solid var(--border);
-        border-radius: var(--radius-lg, 8px);
+        border-radius: var(--radius-lg);
         padding: 12px 14px;
         background: transparent;
         cursor: pointer;
-        transition: background var(--duration-normal), border-color var(--duration-normal);
+        transition: background var(--duration-normal) ease, border-color var(--duration-normal) ease;
         outline: none;
         display: flex;
         align-items: center;
@@ -155,7 +127,7 @@ export function getSettingsCenterModalCss(): string {
 
       .provider-template-card:hover,
       .provider-template-card:focus-visible {
-        background: var(--panel-bg-strong, var(--toolbar-hover));
+        background: var(--panel-bg-strong);
         border-color: var(--accent);
       }
 

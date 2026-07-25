@@ -18,6 +18,8 @@ import { getStateSyncJs } from './stateSync';
 import { getMessageHandlerJs } from './messageHandler';
 import { getEventListenersJs } from './eventListeners';
 import { getDangerModalScript } from '../webviewShared';
+import { CUSTOM_SELECT_SCRIPT } from '../customSelectScript';
+import { CUSTOM_TOGGLE_SCRIPT } from '../customToggleScript';
 
 /**
  * Composes all JS fragments into a single webview script block.
@@ -25,6 +27,8 @@ import { getDangerModalScript } from '../webviewShared';
  */
 export function getSettingsCenterJs(toastScript: string, defaultTitleSummaryPrompt: string): string {
   return [
+    CUSTOM_SELECT_SCRIPT,
+    CUSTOM_TOGGLE_SCRIPT,
     getDangerModalScript(),
     getSharedJs(),
     getSharedUtilsJs(toastScript),

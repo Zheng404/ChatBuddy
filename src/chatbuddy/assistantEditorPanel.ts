@@ -9,22 +9,73 @@
  * HTML/JS 模板   → assistantEditorJs.ts
  */
 import * as vscode from 'vscode';
+import * as os from 'os';
+import * as path from 'path';
 
 import { getPanelIconPath } from './panelIcon';
 import { ChatStateRepository, UpdateAssistantInput } from './stateRepository';
 import type { AssistantProfile, RuntimeStrings } from './types';
 import { getCodiconStyleText } from './codicon';
-import { getStrings, resolveLocale } from './i18n';
+import { formatString, getStrings, resolveLocale } from './i18n';
 import { getNonce, buildCsp, postMessageSafely, warn } from './utils';
 
 import type {
   AssistantEditorMessage,
+  AssistantEditorPayload,
   AssistantEditorState
 } from './assistantEditorTypes';
-import { toUpdatePayload, getAvailableAvatarIcons, buildEditorGroups } from './assistantEditorTypes';
+import { toUpdatePayload, toEditorPayload, getAvailableAvatarIcons, buildEditorGroups, buildAssistantExportFileName, parseAssistantExportFile } from './assistantEditorTypes';
 import { getAssistantEditorStyles } from './assistantEditorStyles';
 import { getAssistantEditorHtmlBody, getAssistantEditorJs } from './assistantEditorJs';
 import type { VscodeServices } from './vscodeServices';
+import { MODAL_CSS } from './webviewModalCss';
+import { MODAL_HTML } from './webviewModalHtml';
+import { MODAL_SCRIPT } from './webviewModalScript';
+import { CUSTOM_SELECT_SCRIPT } from './customSelectScript';
+
+/** 助手导出结果判别联合：exported 携带写入路径，cancelled 为用户取消，failed 为写入异常 */
+export type AssistantExportResult =
+  | { status: 'exported'; path: string }
+  | { status: 'cancelled' }
+  | { status: 'failed' };
+
+/**
+ * 将助手配置导出为 JSON 文件（共享核心逻辑）。
+ *
+ * 供助手编辑器面板与 `chatbuddy.exportAssistant` 命令复用：
+ * 弹出系统保存对话框并写入带 schema 标记的 JSON，与选择性导出风格一致，
+ * 便于后续通过 sanitize/migrate 流程重新导入。
+ */
+export async function exportAssistantProfileToFile(
+  assistant: AssistantProfile,
+  strings: RuntimeStrings
+): Promise<AssistantExportResult> {
+  const fileName = buildAssistantExportFileName(assistant.name || strings.assistantRole);
+  const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri;
+  const defaultUri = workspaceRoot
+    ? vscode.Uri.joinPath(workspaceRoot, fileName)
+    : vscode.Uri.file(path.join(os.homedir(), fileName));
+  const saveUri = await vscode.window.showSaveDialog({
+    saveLabel: strings.assistantExportAction,
+    defaultUri,
+    filters: { JSON: ['json'] }
+  });
+  if (!saveUri) {
+    return { status: 'cancelled' };
+  }
+  try {
+    const content = JSON.stringify(
+      { schema: 'chatbuddy.assistant-export', version: 1, exportedAt: new Date().toISOString(), assistant },
+      null,
+      2
+    );
+    await vscode.workspace.fs.writeFile(saveUri, Buffer.from(content, 'utf8'));
+    return { status: 'exported', path: saveUri.fsPath };
+  } catch (err) {
+    warn('Failed to export assistant:', err);
+    return { status: 'failed' };
+  }
+}
 
 export class AssistantEditorPanelController {
   private panel: vscode.WebviewPanel | undefined;
@@ -57,6 +108,16 @@ export class AssistantEditorPanelController {
   }
 
   /**
+   * 触发「导入到编辑器」流程（公共入口）。
+   *
+   * 供 `chatbuddy.createAssistant` 的「从文件导入」选项在打开新建编辑器后调用；
+   * 编辑器内的导入按钮则通过 importAssistant 消息间接触达。
+   */
+  public async importAssistantIntoEditor(): Promise<void> {
+    await this.importIntoEditor();
+  }
+
+  /**
    * 释放资源：关闭当前打开的面板（若存在）。
    *
    * 面板的 `onDidDispose` 回调会清理 messageListener 并重置内部状态，
@@ -76,7 +137,9 @@ export class AssistantEditorPanelController {
         vscode.ViewColumn.One,
         {
           enableScripts: true,
-          retainContextWhenHidden: true
+          retainContextWhenHidden: true,
+          // 助手编辑器资源全部内联（CSS/JS/字体 data URI），不加载任何本地资源，收紧攻击面
+          localResourceRoots: []
         }
       );
       this.panel.iconPath = getPanelIconPath('account');
@@ -94,10 +157,20 @@ export class AssistantEditorPanelController {
       });
       this.panel.onDidDispose(() => {
         messageListener.dispose();
+        // 注销 Modal postMessage
+        this.vscodeServices.unregisterModalPostMessage('chatbuddy.assistantEditor');
         this.panel = undefined;
         this.editingAssistantId = undefined;
         this.creatingAssistantDraft = undefined;
       });
+
+      // 注册 Modal postMessage，使 Modal 可以在助手编辑器面板中显示
+      this.vscodeServices.registerModalPostMessage('chatbuddy.assistantEditor', (msg: unknown) => {
+        if (this.panel) {
+          this.panel.webview.postMessage(msg);
+        }
+      });
+
       return;
     }
     this.panel.reveal(vscode.ViewColumn.One);
@@ -112,6 +185,11 @@ export class AssistantEditorPanelController {
   private async handlePanelMessage(message: AssistantEditorMessage): Promise<void> {
     if (message.type === 'ready') {
       this.postState();
+      return;
+    }
+    if (message.type === 'modalResult') {
+      // 转发 Modal 结果到 VscodeServices
+      this.vscodeServices.handleModalResult(message);
       return;
     }
     if (message.type === 'pickAvatar') {
@@ -151,6 +229,14 @@ export class AssistantEditorPanelController {
       this.postState(this.getStrings().assistantSaved, 'success');
       return;
     }
+    if (message.type === 'exportAssistant') {
+      await this.exportCurrentAssistant(message.payload);
+      return;
+    }
+    if (message.type === 'importAssistant') {
+      await this.importIntoEditor();
+      return;
+    }
     if (message.type === 'saveAsTemplate') {
       const current = this.getCurrentAssistant();
       if (!current) {
@@ -173,8 +259,74 @@ export class AssistantEditorPanelController {
     }
   }
 
-  private getEditingAssistant(): AssistantProfile | undefined {
-    if (!this.editingAssistantId) {
+  /**
+   * 导出当前助手为 JSON 文件。
+   *
+   * 导出内容以表单当前值为准（WebView 随消息提交 collectPayload）。
+   * 草稿助手（尚未落库）禁止导出：其占位 ID 'assistant-draft' 不在 state.assistants 中，
+   * 导出无持久化对应的配置会造成数据不一致，因此显式拦截并提示先保存。
+   */
+  private async exportCurrentAssistant(payload: AssistantEditorPayload): Promise<void> {
+    const current = this.getCurrentAssistant();
+    if (!current) {
+      return;
+    }
+    const strings = this.getStrings();
+    if (current.id === 'assistant-draft') {
+      this.postState(strings.assistantExportDraftBlocked, 'error');
+      return;
+    }
+    const assistant: AssistantProfile = { ...current, ...toUpdatePayload(payload, current) };
+    const result = await exportAssistantProfileToFile(assistant, strings);
+    if (result.status === 'exported') {
+      this.postState(formatString(strings.assistantExportDone, { path: result.path }), 'success');
+    } else if (result.status === 'failed') {
+      this.postState(strings.assistantExportFailed, 'error');
+    }
+  }
+
+  /**
+   * 将导出的助手配置载入编辑器表单（不落库）。
+   *
+   * 读取并解析导出文件后，仅把表单字段推送给 WebView 覆盖当前填写内容，
+   * 实体字段（id/时间戳）不进入表单；用户确认后通过正常保存流程落库。
+   * 结果通过 assistantImportResult 消息返回（不触发 postState 全量渲染，
+   * 避免未保存的表单修改被 host 侧旧状态覆盖）。
+   */
+  private async importIntoEditor(): Promise<void> {
+    if (!this.panel) {
+      return;
+    }
+    const strings = this.getStrings();
+    const openUris = await vscode.window.showOpenDialog({
+      openLabel: strings.assistantImportAction,
+      canSelectFiles: true,
+      canSelectFolders: false,
+      canSelectMany: false,
+      filters: { JSON: ['json'] }
+    });
+    const uri = openUris?.[0];
+    if (!uri) {
+      return;
+    }
+    const panel = this.panel;
+    try {
+      const content = Buffer.from(await vscode.workspace.fs.readFile(uri)).toString('utf8');
+      const settings = this.repository.getSettings();
+      const groupIds = new Set(this.repository.getGroups().map((group) => group.id));
+      const profile = parseAssistantExportFile(content, settings, groupIds, Date.now());
+      if (!profile) {
+        postMessageSafely(panel.webview.postMessage({ type: 'assistantImportResult', error: 'invalid' }));
+        return;
+      }
+      postMessageSafely(panel.webview.postMessage({ type: 'assistantImportResult', payload: toEditorPayload(profile) }));
+    } catch (err) {
+      warn('Failed to import assistant into editor:', err);
+      postMessageSafely(panel.webview.postMessage({ type: 'assistantImportResult', error: 'failed' }));
+    }
+  }
+
+  private getEditingAssistant(): AssistantProfile | undefined {    if (!this.editingAssistantId) {
       return undefined;
     }
     return this.repository.getAssistantById(this.editingAssistantId);
@@ -209,8 +361,10 @@ export class AssistantEditorPanelController {
       presencePenalty: settings.presencePenalty,
       frequencyPenalty: settings.frequencyPenalty,
       streaming: settings.streamingDefault,
+      failoverStreaming: true,
       enabledMcpServerIds: [],
-      pinned: false,
+      // 草稿助手：sortOrder 用当前时间戳占位，正式落库时由 createAssistant 重新计算
+      sortOrder: timestamp,
       isDeleted: false,
       createdAt: timestamp,
       updatedAt: timestamp,
@@ -222,15 +376,18 @@ export class AssistantEditorPanelController {
     const strings = this.getStrings();
     const icons = getAvailableAvatarIcons();
     const items = icons.map((icon) => ({
-      label: `$(${icon}) ${icon}`,
+      label: icon,
       description: icon === (currentAvatar?.trim() || '') ? strings.assistantAvatarSelected : undefined,
-      value: icon
+      value: icon,
+      icon: icon
     }));
     const picked = await this.vscodeServices.modal.showQuickPick(items, {
       title: strings.assistantAvatarQuickPickTitle,
-      message: strings.assistantAvatarQuickPickPlaceholder
+      message: strings.assistantAvatarQuickPickPlaceholder,
+      targetView: 'chatbuddy.assistantEditor'
     });
-    return picked ? (picked as any).value : undefined;
+    if (!picked || Array.isArray(picked)) { return undefined; }
+    return picked.value;
   }
 
   private getStrings(): RuntimeStrings {
@@ -304,11 +461,19 @@ export class AssistantEditorPanelController {
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <style>${codiconStyleText}</style>
     <style>${getAssistantEditorStyles()}</style>
+    <style>${MODAL_CSS}</style>
   </head>
   <body>
     ${getAssistantEditorHtmlBody()}
+    ${MODAL_HTML}
     <script nonce="${nonce}">
       ${getAssistantEditorJs()}
+    </script>
+    <script nonce="${nonce}">
+      ${CUSTOM_SELECT_SCRIPT}
+    </script>
+    <script nonce="${nonce}">
+      ${MODAL_SCRIPT}
     </script>
   </body>
 </html>`;

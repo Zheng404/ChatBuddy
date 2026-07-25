@@ -6,7 +6,7 @@
 export function getModelConfigRenderersJs(): string {
   return `
       function renderModelEmptyState(messageKey) {
-        return '<div class="model-empty">' + escapeHtml(runtimeState.strings[messageKey] || '') + '</div>';
+        return '<div class="empty-state-card">' + escapeHtml(runtimeState.strings[messageKey] || '') + '</div>';
       }
 
       function renderKindPill(kind) {

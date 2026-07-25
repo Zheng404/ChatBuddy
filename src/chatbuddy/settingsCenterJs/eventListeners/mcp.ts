@@ -22,7 +22,8 @@ export function getMcpJs(): string {
       dom.mcpGroupList.addEventListener('click', (event) => {
         var target = event.target;
         if (!(target instanceof HTMLElement)) { return; }
-        var action = target.getAttribute('data-mcp-action');
+        var actionEl = target.closest('[data-mcp-action]');
+        var action = actionEl ? actionEl.getAttribute('data-mcp-action') : null;
         if (action === 'toggle-group') {
           var groupCard = target.closest('.mcp-group-card');
           if (!groupCard) { return; }
@@ -31,7 +32,8 @@ export function getMcpJs(): string {
           return;
         }
         if (action === 'delete-group') {
-          var groupId = target.getAttribute('data-group-id');
+          var groupCard = target.closest('.mcp-group-card');
+          var groupId = groupCard ? groupCard.getAttribute('data-group-id') : null;
           if (groupId) { deleteMcpGroup(groupId); }
           return;
         }
@@ -107,7 +109,8 @@ export function getMcpJs(): string {
         if (!card) { return; }
         var idx = parseInt(card.getAttribute('data-idx'), 10);
         if (isNaN(idx) || idx < 0 || idx >= mcpServers.length) { return; }
-        var action = target.getAttribute('data-mcp-action');
+        var actionEl = target.closest('[data-mcp-action]');
+        var action = actionEl ? actionEl.getAttribute('data-mcp-action') : null;
         if (action === 'test') {
           if (!mcpServers[idx].enabled) { return; }
           vscode.postMessage({
@@ -159,12 +162,8 @@ export function getMcpJs(): string {
         autoSaveMcpServers();
       });
 
-      dom.mcpModalTransport.addEventListener('change', () => {
-        if (mcpModalDraft) {
-          mcpModalDraft.transport = dom.mcpModalTransport.value || 'stdio';
-          renderMcpModalFields();
-        }
-      });
+      // MCP transport uses CustomSelect; value updates are handled by the
+      // CustomSelect onChange callback registered in openMcpServerModal.
 
       dom.mcpModalCancelBtn.addEventListener('click', () => {
         closeMcpServerModal();

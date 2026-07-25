@@ -6,7 +6,6 @@
 import { SHARED_WEBVIEW_BASE, BREAKPOINT_MOBILE } from './webviewBaseTheme';
 import { SHARED_FORM_STYLE } from './webviewFormTheme';
 import { SHARED_TOAST_STYLE } from './webviewShared';
-import { SHARED_MODAL_STYLE } from './webviewModalTheme';
 
 export function getAssistantEditorStyles(): string {
   return `${SHARED_WEBVIEW_BASE}
@@ -41,6 +40,10 @@ export function getAssistantEditorStyles(): string {
       }
 
       ${SHARED_FORM_STYLE}
+
+      .custom-select-dropdown {
+        max-height: 320px;
+      }
 
       .grid {
         display: grid;
@@ -146,12 +149,6 @@ export function getAssistantEditorStyles(): string {
         font-size: 13px;
       }
 
-      .mcp-server-check-item input[type="checkbox"] {
-        width: 14px;
-        height: 14px;
-        cursor: pointer;
-      }
-
       .mcp-server-check-item .mcp-server-transport {
         font-size: 11px;
         color: var(--muted);
@@ -198,63 +195,6 @@ export function getAssistantEditorStyles(): string {
         white-space: nowrap;
       }
 
-      .collapsible-section {
-        padding: 0;
-        overflow: hidden;
-      }
-
-      .collapsible-header {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        width: 100%;
-        padding: 16px;
-        background: none;
-        border: none;
-        cursor: pointer;
-        color: inherit;
-        font: inherit;
-        text-align: left;
-        transition: background var(--duration-normal) ease;
-      }
-
-      .collapsible-header .section-title {
-        margin: 0;
-      }
-
-      .collapsible-icon {
-        font-size: 14px;
-        color: var(--muted);
-        transition: transform var(--duration-normal) ease;
-      }
-
-      .collapsible-header.collapsed .collapsible-icon {
-        transform: rotate(-90deg);
-      }
-
-      .collapsible-body {
-        max-height: 0;
-        overflow: hidden;
-        transition: max-height var(--duration-slow) ease;
-      }
-
-      .collapsible-body.open {
-        max-height: 800px;
-      }
-
-      .collapsible-body .field-grid {
-        padding: 0 16px 16px;
-      }
-
-      .sub-section-label {
-        font-size: 12px;
-        font-weight: 700;
-        color: var(--muted);
-        text-transform: uppercase;
-        letter-spacing: 0.08em;
-        margin-top: 8px;
-      }
-
       .hero-actions {
         display: flex;
         align-items: center;
@@ -262,7 +202,6 @@ export function getAssistantEditorStyles(): string {
         flex-shrink: 0;
       }
 
-${SHARED_MODAL_STYLE}
 
       .save-template-field { display:flex; flex-direction:column; gap:4px; margin-bottom:12px }
       .save-template-field label { font-size:12px; color:var(--muted); font-weight:500 }

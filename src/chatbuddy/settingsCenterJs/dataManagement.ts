@@ -74,16 +74,21 @@ export function getDataManagementJs(): string {
         for (var i = 0; i < categories.length; i++) {
           var cat = categories[i];
           var label = document.createElement('label');
-          label.className = 'selective-export-check';
+          label.className = 'selective-export-check custom-checkbox';
           var checkbox = document.createElement('input');
           checkbox.type = 'checkbox';
+          checkbox.className = 'custom-checkbox-input';
           checkbox.setAttribute('data-selective-key', cat.key);
           if (selectiveExportCategories[cat.key] !== false) {
             checkbox.checked = true;
           }
+          var mark = document.createElement('span');
+          mark.className = 'custom-checkbox-mark';
           var span = document.createElement('span');
+          span.className = 'custom-checkbox-label';
           span.textContent = cat.label;
           label.appendChild(checkbox);
+          label.appendChild(mark);
           label.appendChild(span);
           dom.selectiveExportChecks.appendChild(label);
         }

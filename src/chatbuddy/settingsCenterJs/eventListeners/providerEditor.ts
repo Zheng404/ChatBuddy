@@ -87,13 +87,8 @@ export function getProviderEditorJs(): string {
         }
       });
 
-      dom.apiType.addEventListener('change', () => {
-        updateEditingProvider((provider) => {
-          provider.apiType = dom.apiType.value === 'gemini' ? 'gemini' : dom.apiType.value === 'responses' ? 'responses' : 'chat_completions';
-        });
-        scheduleProviderAutosave(providerEditorId, 250);
-        renderAll();
-      });
+      // Provider API type uses CustomSelect; value updates are handled by the
+      // CustomSelect onChange callback registered during renderProviderFields.
 
       dom.apiKey.addEventListener('input', () => {
         updateEditingProvider((provider) => {
@@ -132,6 +127,31 @@ export function getProviderEditorJs(): string {
           payload: provider
         });
       });
+
+      if (dom.clearAllModelsBtn) {
+        dom.clearAllModelsBtn.addEventListener('click', async () => {
+          const provider = getEditingProvider();
+          if (!provider) {
+            return;
+          }
+          const fetchedModels = getFetchedSelectedModels(provider);
+          if (!fetchedModels.length) {
+            return;
+          }
+          const strings = runtimeState.strings || {};
+          const confirmed = await openDangerModal({
+            message: (strings.clearAllModelsConfirm || 'Clear all {count} fetched models?')
+              .replace('{count}', String(fetchedModels.length)),
+            actionLabel: strings.clearAllModels || 'Clear All',
+            cancelLabel: strings.cancelAction || 'Cancel'
+          });
+          if (!confirmed) {
+            return;
+          }
+          clearAllFetchedModelsFromProvider(provider.id);
+          renderAll();
+        });
+      }
 
 `;
 }

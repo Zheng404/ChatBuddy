@@ -224,6 +224,54 @@ export function getModelConfigActionsJs(): string {
         scheduleProviderAutosave(provider.id, 0, true);
       }
 
+      function addAllFetchedModelsToProvider(providerId, modelIds) {
+        const provider = getProviderById(providerId);
+        if (!provider || !modelIds || !modelIds.length) {
+          return;
+        }
+        const selectedIds = new Set(getSelectedModelIds(provider));
+        const candidates = mergeModels(fetchedModelsByProvider[provider.id] || [], 'fetched');
+        const toAdd = [];
+        for (const modelId of modelIds) {
+          if (selectedIds.has(modelId)) {
+            continue;
+          }
+          const candidate = candidates.find((model) => model.id === modelId);
+          if (candidate) {
+            toAdd.push(candidate);
+          }
+        }
+        if (!toAdd.length) {
+          return;
+        }
+        provider.models = mergeModels([...(provider.models || []), ...toAdd], 'manual');
+        normalizeTestModelForProvider(provider);
+        reconcileProviderDirty(provider.id);
+        scheduleProviderAutosave(provider.id, 0, true);
+      }
+
+      function clearAllFetchedModelsFromProvider(providerId) {
+        const provider = getProviderById(providerId);
+        if (!provider) {
+          return;
+        }
+        const fetchedModels = getFetchedSelectedModels(provider);
+        if (!fetchedModels.length) {
+          return;
+        }
+        const fetchedIds = new Set(fetchedModels.map((model) => model.id));
+        provider.models = mergeModels(
+          (provider.models || []).filter((model) => !fetchedIds.has(model.id)),
+          'manual'
+        );
+        if (testModelByProviderId[provider.id] && fetchedIds.has(testModelByProviderId[provider.id])) {
+          delete testModelByProviderId[provider.id];
+        }
+        normalizeTestModelForProvider(provider);
+        reconcileProviderDirty(provider.id);
+        scheduleProviderAutosave(provider.id, 0, true);
+      }
+
       function syncProvidersFromState(nextState) {
         const previousFetchedCache = fetchedModelsByProvider || {};
         const previousTestModelByProviderId = testModelByProviderId || {};

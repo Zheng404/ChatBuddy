@@ -110,8 +110,7 @@ export function getModelConfigJs(): string {
             seen.add(option.ref);
             return true;
           })
-          .map((option) => '<option value="' + escapeHtml(option.ref) + '">' + escapeHtml(option.label) + '</option>')
-          .join('');
+          .map((option) => ({ value: option.ref, label: option.label }));
       }
 
       // Provider templates. Descriptions are sourced from i18n at render time

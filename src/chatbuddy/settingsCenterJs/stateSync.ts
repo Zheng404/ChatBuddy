@@ -3,8 +3,26 @@
  */
 export function getStateSyncJs(): string {
   return `
+      var lastRenderedStateSignature = '';
+
+      function settingsStateSignature(state) {
+        try {
+          return JSON.stringify(state);
+        } catch (e) {
+          return '';
+        }
+      }
+
       function syncState(nextState) {
         runtimeState = nextState;
+        // 同步 CustomSelect 组件的 i18n 文案（placeholder/搜索/空态）
+        if (runtimeState.strings) {
+          window.__chatBuddyCustomSelectI18n = {
+            placeholder: runtimeState.strings.selectPlaceholder,
+            searchPlaceholder: runtimeState.strings.selectSearchPlaceholder,
+            emptyText: runtimeState.strings.selectNoMatches
+          };
+        }
         // 密码状态由 postBackupPasswordStatus 单独推送，不再从 settings 中读取明文密码
         // 在签名比较和所有下游处理之前，过滤掉本地已删除的供应商。
         // 这确保无论 syncState 走哪个分支（syncProvidersFromState 或 else），
@@ -26,6 +44,13 @@ export function getStateSyncJs(): string {
           syncMcpServersFromState(nextState);
         }
         activeSection = normalizeSectionValue(nextState.activeSection || activeSection);
+        // 签名 diff：推送的状态与上次渲染一致时跳过全量重绘（20 个渲染函数），
+        // 避免冗余 DOM 重建与用户输入中断。本地 UI 交互直接调 renderAll，不经过此路径。
+        var stateSignature = settingsStateSignature(runtimeState) + '|' + activeSection;
+        if (stateSignature === lastRenderedStateSignature) {
+          return;
+        }
+        lastRenderedStateSignature = stateSignature;
         renderAll();
       }
 

@@ -66,12 +66,12 @@ export function getSettingsCenterProviderCss(): string {
       }
 
       .provider-item:hover {
-        background: var(--panel-bg-strong);
+        background: var(--hover-bg);
       }
 
       .provider-item.active {
-        background: var(--vscode-list-activeSelectionBackground);
-        color: var(--vscode-list-activeSelectionForeground);
+        background: var(--selected-bg);
+        color: var(--selected-fg);
       }
 
       .provider-item-main {
@@ -122,32 +122,11 @@ export function getSettingsCenterProviderCss(): string {
 
       .provider-empty {
         display: none;
-        min-width: 0;
         padding: 16px;
-        justify-content: center;
-        align-items: center;
-        flex-direction: column;
-        gap: 10px;
-        color: var(--muted);
-        text-align: center;
-        border: 1px solid var(--border);
-        border-radius: var(--radius-xl);
-        background: color-mix(in srgb, var(--bg) 96%, white 4%);
       }
 
       .provider-empty.visible {
-        display: flex;
-      }
-
-      .provider-empty .codicon {
-        font-size: 24px;
-        opacity: 0.4;
-      }
-
-      .provider-empty p {
-        margin: 0;
-        font-size: 12px;
-        line-height: 1.5;
+        display: block;
       }
 
       .editor {
@@ -374,38 +353,33 @@ export function getSettingsCenterProviderCss(): string {
         font-size: 11px;
       }
 
-      .model-empty {
-        border: 1px solid var(--border);
-        border-radius: var(--radius-xl);
-        padding: 16px;
-        color: var(--muted);
-        font-size: 12px;
-        line-height: 1.55;
-        background: color-mix(in srgb, var(--bg) 96%, white 4%);
-        text-align: center;
-      }
-
       .capability-checks {
         display: flex;
         flex-wrap: wrap;
-        gap: 8px 16px;
+        gap: 10px 12px;
       }
 
-      .capability-checks .cap-check {
+      .capability-checks .custom-checkbox {
         display: inline-flex;
         align-items: center;
-        gap: 6px;
-        color: var(--fg);
+        gap: 8px;
+        border: 1px solid var(--border);
+        border-radius: var(--radius-pill);
+        padding: 4px 10px;
+        background: transparent;
         cursor: pointer;
-        font-size: 12px;
         user-select: none;
+        transition: background-color var(--duration-fast, 120ms) ease, border-color var(--duration-fast, 120ms) ease;
       }
 
-      .capability-checks .cap-check input[type="checkbox"] {
-        width: 15px;
-        height: 15px;
-        margin: 0;
-        cursor: pointer;
-        accent-color: var(--accent);
+      .capability-checks .custom-checkbox:hover {
+        background: var(--panel-bg-strong);
+      }
+
+      .capability-checks .custom-checkbox-label {
+        font-size: 13px;
+        line-height: 1.4;
+        color: var(--fg);
+        white-space: nowrap;
       }`;
 }

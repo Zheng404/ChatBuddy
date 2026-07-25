@@ -9,6 +9,8 @@ import { getCodiconStyleText } from './codicon';
 import { TOAST_CONTAINER_HTML, getToastScript } from './webviewShared';
 import { getSettingsCenterCss } from './settingsCenterStyles';
 import { getSettingsCenterJs } from './settingsCenterJs';
+import { MODAL_HTML } from './webviewModalHtml';
+import { MODAL_SCRIPT } from './webviewModalScript';
 import { getNonce, buildCsp } from './utils';
 
 export function getSettingsCenterHtml(webview: vscode.Webview): string {
@@ -80,8 +82,10 @@ export function getSettingsCenterHtml(webview: vscode.Webview): string {
               </aside>
 
               <div class="provider-empty" id="providerEmptyState">
-                <span class="codicon codicon-server"></span>
-                <p id="providerEmptyText"></p>
+                <div class="empty-state-card with-icon">
+                  <span class="codicon codicon-server"></span>
+                  <p class="empty-state-body" id="providerEmptyText"></p>
+                </div>
               </div>
 
               <section class="editor">
@@ -97,10 +101,13 @@ export function getSettingsCenterHtml(webview: vscode.Webview): string {
                         <div class="provider-save-status" id="providerSaveStatus" aria-live="polite"></div>
                       </div>
                       <div class="panel-actions">
-                        <label class="provider-enabled-toggle" id="providerEnabledToggle">
-                          <input type="checkbox" id="providerEnabledCheckbox" />
-                          <span id="providerEnabledSwitchLabel"></span>
-                        </label>
+                        <div class="custom-toggle" id="providerEnabledToggle">
+                          <input type="checkbox" id="providerEnabledCheckbox" class="custom-toggle-input" />
+                          <span class="custom-toggle-track">
+                            <span class="custom-toggle-thumb"></span>
+                          </span>
+                          <span id="providerEnabledSwitchLabel" class="custom-toggle-label"></span>
+                        </div>
                         <button class="btn-secondary" id="testConnectionBtn" type="button"></button>
                         <button class="btn-danger" id="deleteProviderBtn" type="button"></button>
                       </div>
@@ -112,11 +119,7 @@ export function getSettingsCenterHtml(webview: vscode.Webview): string {
                       </div>
                       <div class="field full">
                         <label for="apiType" id="apiTypeLabel"></label>
-                        <select id="apiType">
-                          <option value="chat_completions">chat/completions</option>
-                          <option value="responses">responses</option>
-                          <option value="gemini">Gemini</option>
-                        </select>
+                        <div class="custom-select" id="apiType"></div>
                       </div>
                       <div class="field full">
                         <label for="apiKey" id="apiKeyLabel"></label>
@@ -149,6 +152,7 @@ export function getSettingsCenterHtml(webview: vscode.Webview): string {
                       <div class="model-section-header">
                         <h3 class="model-section-title" id="fetchedModelsTitle"></h3>
                         <div class="model-section-actions">
+                          <button class="btn-secondary" id="clearAllModelsBtn" type="button"></button>
                           <button class="btn-secondary" id="fetchModelsBtn" type="button"></button>
                         </div>
                       </div>
@@ -164,7 +168,7 @@ export function getSettingsCenterHtml(webview: vscode.Webview): string {
             <section class="section-card">
               <h2 class="section-title" id="defaultAssistantModelLabel"></h2>
               <div class="field">
-                <select id="defaultAssistantModel"></select>
+                <div class="custom-select" id="defaultAssistantModel"></div>
                 <div class="help" id="defaultAssistantModelHelp"></div>
               </div>
             </section>
@@ -172,7 +176,7 @@ export function getSettingsCenterHtml(webview: vscode.Webview): string {
               <h2 class="section-title" id="defaultTitleSummaryModelLabel"></h2>
               <div class="field">
                 <div class="input-row">
-                  <select id="defaultTitleSummaryModel"></select>
+                  <div class="custom-select" id="defaultTitleSummaryModel"></div>
                   <button class="btn-secondary" id="editTitleSummaryPromptBtn" type="button"></button>
                 </div>
                 <div class="help" id="defaultTitleSummaryModelHelp"></div>
@@ -248,9 +252,12 @@ export function getSettingsCenterHtml(webview: vscode.Webview): string {
 
                   <section class="section-card">
                     <h2 class="section-title" id="autoBackupSectionTitle"></h2>
-                    <div class="field-toggle-row">
-                      <input id="autoBackupToggle" type="checkbox" />
-                      <label id="autoBackupLabel"></label>
+                    <div class="custom-toggle" id="autoBackupToggle">
+                      <input type="checkbox" class="custom-toggle-input" />
+                      <span class="custom-toggle-track">
+                        <span class="custom-toggle-thumb"></span>
+                      </span>
+                      <span id="autoBackupLabel" class="custom-toggle-label"></span>
                     </div>
                     <div class="field">
                       <label id="intervalLabel"></label>
@@ -308,7 +315,7 @@ export function getSettingsCenterHtml(webview: vscode.Webview): string {
               <section class="section-card">
                 <h2 class="section-title" id="languageSectionTitle"></h2>
                 <div class="field">
-                  <select id="locale"></select>
+                  <div class="custom-select" id="locale"></div>
                 </div>
                 <div class="help" id="languageHelp"></div>
               </section>
@@ -316,7 +323,7 @@ export function getSettingsCenterHtml(webview: vscode.Webview): string {
               <section class="section-card">
                 <h2 class="section-title" id="sendShortcutSectionTitle"></h2>
                 <div class="field">
-                  <select id="sendShortcut"></select>
+                  <div class="custom-select" id="sendShortcut"></div>
                 </div>
                 <div class="help" id="sendShortcutHelp"></div>
               </section>
@@ -324,7 +331,7 @@ export function getSettingsCenterHtml(webview: vscode.Webview): string {
               <section class="section-card">
                 <h2 class="section-title" id="chatTabModeSectionTitle"></h2>
                 <div class="field">
-                  <select id="chatTabMode"></select>
+                  <div class="custom-select" id="chatTabMode"></div>
                 </div>
                 <div class="help" id="chatTabModeHelp"></div>
               </section>
@@ -332,7 +339,7 @@ export function getSettingsCenterHtml(webview: vscode.Webview): string {
               <section class="section-card">
                 <h2 class="section-title" id="timeoutSectionTitle"></h2>
                 <div class="field">
-                  <select id="timeout"></select>
+                  <div class="custom-select" id="timeout"></div>
                 </div>
               </section>
             </div>
@@ -372,7 +379,7 @@ export function getSettingsCenterHtml(webview: vscode.Webview): string {
         <p class="modal-copy" id="testModelModalDescription"></p>
         <div class="field">
           <label for="testModelModalSelect" id="testModelModalLabel"></label>
-          <select id="testModelModalSelect"></select>
+          <div class="custom-select" id="testModelModalSelect"></div>
         </div>
         <div class="panel-actions">
           <button class="btn-secondary" id="cancelTestModelBtn" type="button"></button>
@@ -399,7 +406,10 @@ export function getSettingsCenterHtml(webview: vscode.Webview): string {
             <h3 class="modal-title" id="fetchModelsModalTitle"></h3>
             <p class="modal-copy" id="fetchModelsModalDescription"></p>
           </div>
-          <button class="btn-secondary" id="closeFetchModelsModalBtn" type="button"></button>
+          <div class="modal-header-actions">
+            <button class="btn-secondary" id="fetchModelsAddAllBtn" type="button"></button>
+            <button class="btn-secondary" id="closeFetchModelsModalBtn" type="button"></button>
+          </div>
         </div>
         <input id="fetchModelsModalSearch" class="provider-search" type="text" />
         <div class="fetch-models-list" id="fetchModelsModalList"></div>
@@ -411,7 +421,7 @@ export function getSettingsCenterHtml(webview: vscode.Webview): string {
     </div>
 
     <div class="modal-backdrop" id="manualModelModal" aria-hidden="true">
-      <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="manualModelModalTitle">
+      <div class="modal-card modal-card-manual" role="dialog" aria-modal="true" aria-labelledby="manualModelModalTitle">
         <h3 class="modal-title" id="manualModelModalTitle"></h3>
         <div class="field-grid">
           <div class="field full">
@@ -424,22 +434,41 @@ export function getSettingsCenterHtml(webview: vscode.Webview): string {
           </div>
           <div class="field full">
             <label for="manualModelKind" id="manualModelKindLabel"></label>
-            <select id="manualModelKind">
-              <option value="chat">Text</option>
-              <option value="image">Image</option>
-              <option value="video">Video</option>
-              <option value="audio">Audio</option>
-              <option value="embedding">Embedding</option>
-              <option value="rerank">Rerank</option>
-            </select>
+            <div class="custom-select" id="manualModelKind"></div>
           </div>
           <div class="field full">
             <label id="manualModelCapabilitiesLabel"></label>
             <div class="capability-checks" id="manualModelCapabilities">
-              <label class="cap-check"><input type="checkbox" data-cap="vision" /><span></span></label>
-              <label class="cap-check"><input type="checkbox" data-cap="reasoning" /><span></span></label>
-              <label class="cap-check"><input type="checkbox" data-cap="tools" /><span></span></label>
-              <label class="cap-check"><input type="checkbox" data-cap="webSearch" /><span></span></label>
+              <label class="custom-checkbox">
+                <input type="checkbox" class="custom-checkbox-input" data-cap="vision" />
+                <span class="custom-checkbox-mark"></span>
+                <span class="custom-checkbox-label" data-cap-label="vision"></span>
+              </label>
+              <label class="custom-checkbox">
+                <input type="checkbox" class="custom-checkbox-input" data-cap="reasoning" />
+                <span class="custom-checkbox-mark"></span>
+                <span class="custom-checkbox-label" data-cap-label="reasoning"></span>
+              </label>
+              <label class="custom-checkbox">
+                <input type="checkbox" class="custom-checkbox-input" data-cap="tools" />
+                <span class="custom-checkbox-mark"></span>
+                <span class="custom-checkbox-label" data-cap-label="tools"></span>
+              </label>
+              <label class="custom-checkbox">
+                <input type="checkbox" class="custom-checkbox-input" data-cap="webSearch" />
+                <span class="custom-checkbox-mark"></span>
+                <span class="custom-checkbox-label" data-cap-label="webSearch"></span>
+              </label>
+              <label class="custom-checkbox">
+                <input type="checkbox" class="custom-checkbox-input" data-cap="jsonMode" />
+                <span class="custom-checkbox-mark"></span>
+                <span class="custom-checkbox-label" data-cap-label="jsonMode"></span>
+              </label>
+              <label class="custom-checkbox">
+                <input type="checkbox" class="custom-checkbox-input" data-cap="parallelToolCalls" />
+                <span class="custom-checkbox-mark"></span>
+                <span class="custom-checkbox-label" data-cap-label="parallelToolCalls"></span>
+              </label>
             </div>
           </div>
         </div>
@@ -461,11 +490,7 @@ export function getSettingsCenterHtml(webview: vscode.Webview): string {
           </div>
           <div class="field">
             <label for="mcpModalTransport" id="mcpModalTransportLabel"></label>
-            <select id="mcpModalTransport">
-              <option value="stdio">stdio</option>
-              <option value="streamableHttp">streamableHttp</option>
-              <option value="sse">sse</option>
-            </select>
+            <div class="custom-select" id="mcpModalTransport"></div>
           </div>
           <div class="field full" id="mcpModalFields"></div>
         </div>
@@ -503,8 +528,10 @@ export function getSettingsCenterHtml(webview: vscode.Webview): string {
     </div>
 
 ${TOAST_CONTAINER_HTML}
+    ${MODAL_HTML}
 
     <script nonce="${nonce}">
+      ${MODAL_SCRIPT}
       ${getSettingsCenterJs(getToastScript(), DEFAULT_TITLE_SUMMARY_PROMPT)}
     </script>
   </body>

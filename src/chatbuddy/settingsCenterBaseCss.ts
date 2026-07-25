@@ -303,7 +303,7 @@ export function getSettingsCenterBaseCss(): string {
       }
 
       .help.invalid {
-        color: var(--vscode-inputValidation-errorForeground, #be1100);
+        color: var(--vscode-inputValidation-errorForeground, var(--color-error));
       }
 
       .input-row {
@@ -381,10 +381,6 @@ export function getSettingsCenterBaseCss(): string {
         flex-shrink: 0;
       }
 
-      .selective-export-check input[type="checkbox"] {
-        cursor: pointer;
-      }
-
       .mcp-last-probe {
         font-style: italic;
         margin: 0 0 8px 0;
@@ -405,7 +401,7 @@ export function getSettingsCenterBaseCss(): string {
       }
 
       .backup-password-status.has-password {
-        color: var(--success, #10b981);
+        color: var(--color-success);
         opacity: 1;
         font-weight: 500;
       }

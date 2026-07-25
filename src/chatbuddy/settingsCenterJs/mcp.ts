@@ -3,41 +3,11 @@
  * for the settings center webview.
  * Modal logic in mcpModal.ts.
  */
+import { getMcpSignatureScripts } from '../webviewPureScripts';
+
 export function getMcpJs(): string {
   return `
-      function cloneMcpServers(items) {
-        return (Array.isArray(items) ? items : []).map((server) => ({
-          id: String(server.id || ''),
-          name: String(server.name || ''),
-          enabled: server.enabled !== false,
-          transport: server.transport === 'streamableHttp' || server.transport === 'sse' ? server.transport : 'stdio',
-          command: String(server.command || ''),
-          args: Array.isArray(server.args) ? server.args.slice() : [],
-          cwd: String(server.cwd || ''),
-          env: Array.isArray(server.env) ? server.env.map((e) => ({ key: String(e.key || ''), value: String(e.value || '') })) : [],
-          url: String(server.url || ''),
-          headers: Array.isArray(server.headers) ? server.headers.map((h) => ({ key: String(h.key || ''), value: String(h.value || '') })) : [],
-          timeoutMs: typeof server.timeoutMs === 'number' ? server.timeoutMs : 30000,
-          remotePassthroughEnabled: !!server.remotePassthroughEnabled,
-          groupId: server.groupId || undefined
-        }));
-      }
-
-      function cloneMcpGroups(items) {
-        return (Array.isArray(items) ? items : []).map((group) => ({
-          id: String(group.id || ''),
-          name: String(group.name || ''),
-          enabled: group.enabled !== false
-        }));
-      }
-
-      function mcpServersSignature(items) {
-        return JSON.stringify(cloneMcpServers(items));
-      }
-
-      function mcpGroupsSignature(items) {
-        return JSON.stringify(cloneMcpGroups(items));
-      }
+      ${getMcpSignatureScripts()}
 
       function getProbeByServerIdx(idx) {
         var server = mcpServers[idx];
@@ -99,9 +69,10 @@ export function getMcpJs(): string {
                 '<span class="mcp-group-expand" data-mcp-action="toggle-group">' + expandIcon + '</span>' +
                 '<span class="mcp-group-name">' + escapeHtml(group.name) + '</span>' +
                 '<span class="mcp-group-count">' + escapeHtml(serverCountText) + '</span>' +
-                '<label class="mcp-server-toggle">' +
-                  '<input type="checkbox" data-mcp-group-toggle="' + escapeHtml(group.id) + '" ' + (group.enabled ? 'checked' : '') + ' />' +
-                  '<span>' + escapeHtml(strings.mcpServerEnabledLabel || '') + '</span>' +
+                '<label class="custom-toggle mcp-server-toggle">' +
+                  '<input type="checkbox" class="custom-toggle-input" data-mcp-group-toggle="' + escapeHtml(group.id) + '" ' + (group.enabled ? 'checked' : '') + ' />' +
+                  '<span class="custom-toggle-track"><span class="custom-toggle-thumb"></span></span>' +
+                  '<span class="custom-toggle-label">' + escapeHtml(strings.mcpServerEnabledLabel || '') + '</span>' +
                 '</label>' +
                 '<div class="mcp-server-actions">' +
                   '<button class="btn-danger" data-mcp-action="delete-group" data-group-id="' + escapeHtml(group.id) + '" type="button">' + escapeHtml(strings.mcpDeleteServerAction || 'Delete') + '</button>' +
@@ -111,6 +82,8 @@ export function getMcpJs(): string {
             '</div>'
           );
         }).join('');
+        // 初始化自定义下拉组件
+        initMcpCustomSelects();
       }
 
       function renderMcpServersForGroup(groupId) {
@@ -136,8 +109,9 @@ export function getMcpJs(): string {
           var enabledLabel = strings.mcpServerEnabledLabel || '';
           var transportLabel = server.transport === 'streamableHttp' ? (strings.mcpTransportHttp || 'HTTP') : server.transport === 'sse' ? (strings.mcpTransportSse || 'SSE') : (strings.mcpTransportStdio || 'stdio');
           var toolsHtml = renderMcpToolsSection(idx);
-          var moveOptions = mcpGroups.map((g) => '<option value="' + escapeHtml(g.id) + '"' + (g.id === groupId ? ' selected' : '') + '>' + escapeHtml(g.name) + '</option>').join('') +
-            '<option value="">' + escapeHtml(strings.mcpUngroupedLabel || 'Ungrouped') + '</option>';
+          var moveItems = mcpGroups.map((g) => ({ value: g.id, label: g.name }));
+          moveItems.unshift({ value: '', label: strings.mcpUngroupedLabel || 'Ungrouped' });
+          var moveSelectHtml = '<div class="custom-select" data-mcp-move-idx="' + idx + '" data-items="' + escapeHtml(JSON.stringify(moveItems)) + '" data-value="' + escapeHtml(groupId || '') + '"></div>';
           return (
             '<div class="mcp-server-card mcp-server-in-group" data-idx="' + idx + '">' +
               '<div class="mcp-server-card-row">' +
@@ -145,9 +119,10 @@ export function getMcpJs(): string {
                 statusDot +
                 toolCountHtml +
                 '<span class="pill">' + escapeHtml(transportLabel) + '</span>' +
-                '<label class="mcp-server-toggle">' +
-                  '<input type="checkbox" data-mcp-toggle-idx="' + idx + '" ' + (server.enabled ? 'checked' : '') + ' />' +
-                  '<span>' + escapeHtml(enabledLabel) + '</span>' +
+                '<label class="custom-toggle mcp-server-toggle">' +
+                  '<input type="checkbox" class="custom-toggle-input" data-mcp-toggle-idx="' + idx + '" ' + (server.enabled ? 'checked' : '') + ' />' +
+                  '<span class="custom-toggle-track"><span class="custom-toggle-thumb"></span></span>' +
+                  '<span class="custom-toggle-label">' + escapeHtml(enabledLabel) + '</span>' +
                 '</label>' +
                 '<div class="mcp-server-actions">' +
                   '<button class="btn-secondary" data-mcp-action="test" data-idx="' + idx + '" type="button">' + escapeHtml(strings.mcpTestServerAction || 'Test') + '</button>' +
@@ -156,8 +131,8 @@ export function getMcpJs(): string {
                 '</div>' +
               '</div>' +
               '<div class="mcp-server-move-row">' +
-                '<label>' + escapeHtml(strings.mcpMoveToGroup || 'Move to') + '</label>' +
-                '<select data-mcp-move-idx="' + idx + '">' + moveOptions + '</select>' +
+                '<label title="' + escapeHtml(strings.mcpMoveToGroupHelp || '') + '">' + escapeHtml(strings.mcpMoveToGroup || 'Move to') + '</label>' +
+                moveSelectHtml +
               '</div>' +
               toolsHtml +
             '</div>'
@@ -223,7 +198,9 @@ export function getMcpJs(): string {
             var enabledLabel = strings.mcpServerEnabledLabel || '';
             var transportLabel = server.transport === 'streamableHttp' ? (strings.mcpTransportHttp || 'HTTP') : server.transport === 'sse' ? (strings.mcpTransportSse || 'SSE') : (strings.mcpTransportStdio || 'stdio');
             var toolsHtml = renderMcpToolsSection(idx);
-            var moveOptions = mcpGroups.map((g) => '<option value="' + escapeHtml(g.id) + '">' + escapeHtml(g.name) + '</option>').join('');
+            var moveItems = mcpGroups.map((g) => ({ value: g.id, label: g.name }));
+            moveItems.unshift({ value: '', label: strings.mcpUngroupedLabel || 'Ungrouped' });
+            var moveSelectHtml = moveItems.length > 0 ? '<div class="mcp-server-move-row"><label title="' + escapeHtml(strings.mcpMoveToGroupHelp || '') + '">' + escapeHtml(strings.mcpMoveToGroup || 'Move to') + '</label><div class="custom-select" data-mcp-move-idx="' + idx + '" data-items="' + escapeHtml(JSON.stringify(moveItems)) + '" data-value=""></div></div>' : '';
             return (
               '<div class="mcp-server-card" data-idx="' + idx + '">' +
                 '<div class="mcp-server-card-row">' +
@@ -231,9 +208,10 @@ export function getMcpJs(): string {
                   statusDot +
                   toolCountHtml +
                   '<span class="pill">' + escapeHtml(transportLabel) + '</span>' +
-                  '<label class="mcp-server-toggle">' +
-                    '<input type="checkbox" data-mcp-toggle-idx="' + idx + '" ' + (server.enabled ? 'checked' : '') + ' />' +
-                    '<span>' + escapeHtml(enabledLabel) + '</span>' +
+                  '<label class="custom-toggle mcp-server-toggle">' +
+                    '<input type="checkbox" class="custom-toggle-input" data-mcp-toggle-idx="' + idx + '" ' + (server.enabled ? 'checked' : '') + ' />' +
+                    '<span class="custom-toggle-track"><span class="custom-toggle-thumb"></span></span>' +
+                    '<span class="custom-toggle-label">' + escapeHtml(enabledLabel) + '</span>' +
                   '</label>' +
                   '<div class="mcp-server-actions">' +
                     '<button class="btn-secondary" data-mcp-action="test" data-idx="' + idx + '" type="button">' + escapeHtml(strings.mcpTestServerAction || 'Test') + '</button>' +
@@ -241,7 +219,7 @@ export function getMcpJs(): string {
                     '<button class="btn-danger" data-mcp-action="delete" data-idx="' + idx + '" type="button">' + escapeHtml(strings.mcpDeleteServerAction || 'Delete') + '</button>' +
                   '</div>' +
                 '</div>' +
-                (moveOptions ? '<div class="mcp-server-move-row"><label>' + escapeHtml(strings.mcpMoveToGroup || 'Move to') + '</label><select data-mcp-move-idx="' + idx + '"><option value="">' + escapeHtml(strings.mcpUngroupedLabel || 'Ungrouped') + '</option>' + moveOptions + '</select></div>' : '') +
+                moveSelectHtml +
                 toolsHtml +
               '</div>'
             );
@@ -365,6 +343,40 @@ export function getMcpJs(): string {
         renderMcpGroups();
         renderMcpServerList();
         autoSaveMcpGroups();
+      }
+
+      /**
+       * 初始化 MCP 列表中的自定义下拉组件
+       */
+      function initMcpCustomSelects() {
+        if (!window.CustomSelect) return;
+
+        // 初始化所有 data-mcp-move-idx 的自定义下拉组件
+        document.querySelectorAll('.custom-select[data-mcp-move-idx]').forEach(function(el) {
+          var idx = parseInt(el.getAttribute('data-mcp-move-idx'), 10);
+          var items = [];
+          try {
+            items = JSON.parse(el.dataset.items || '[]');
+          } catch (e) { items = []; }
+          var currentValue = el.dataset.value || '';
+
+          // 复用现有实例，避免重复初始化
+          if (el._customSelect) {
+            el._customSelect.setItems(items);
+            el._customSelect.setValue(currentValue);
+          } else {
+            el._customSelect = new CustomSelect(el, {
+              items: items,
+              value: currentValue,
+              placeholder: '请选择分组...',
+              onChange: function(value) {
+                if (!isNaN(idx) && idx >= 0 && idx < mcpServers.length) {
+                  moveServerToGroup(idx, value || undefined);
+                }
+              }
+            });
+          }
+        });
       }
 `;
 }

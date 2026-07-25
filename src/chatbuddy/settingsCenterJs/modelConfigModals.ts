@@ -76,16 +76,27 @@ export function getModelConfigModalsJs(): string {
           return;
         }
         const current = normalizeTestModelForProvider(provider);
-        dom.testModelModalSelect.textContent = '';
-        selectedModels.forEach((model) => {
-          var option = document.createElement('option');
-          option.value = model.id || '';
-          option.textContent = model.name || model.id || '';
-          dom.testModelModalSelect.appendChild(option);
-        });
-        dom.testModelModalSelect.value = current;
+        const items = selectedModels.map((model) => ({
+          value: model.id || '',
+          label: model.name || model.id || ''
+        }));
         testModelModalProviderId = provider.id;
-        openModal(dom.testModelModal, dom.testModelModalSelect);
+        openModal(dom.testModelModal);
+        if (!window.CustomSelect) {
+          return;
+        }
+        if (dom.testModelModalSelect._customSelect) {
+          dom.testModelModalSelect._customSelect.setItems(items);
+          dom.testModelModalSelect._customSelect.setValue(current);
+        } else {
+          dom.testModelModalSelect._customSelect = new CustomSelect(dom.testModelModalSelect, {
+            items,
+            value: current,
+            placeholder: '-',
+            onChange: function() {}
+          });
+        }
+        dom.testModelModalSelect._customSelect.setValue(current);
       }
 
       function confirmTestModelSelection() {
@@ -94,7 +105,9 @@ export function getModelConfigModalsJs(): string {
           closeTestModelModal();
           return;
         }
-        const modelId = String(dom.testModelModalSelect.value || '').trim();
+        const modelId = dom.testModelModalSelect._customSelect
+          ? String(dom.testModelModalSelect._customSelect.getValue() || '').trim()
+          : String(dom.testModelModalSelect.value || '').trim();
         if (!modelId) {
           closeTestModelModal();
           showToast(runtimeState.strings.providerTestModelRequired || '', 'error');

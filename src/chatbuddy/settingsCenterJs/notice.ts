@@ -38,6 +38,10 @@ export function getNoticeJs(): string {
         dom.noticeChangelogContent.innerHTML = renderMarkdownToHtml(markdown);
       }
 
+      // 轻量 Markdown 解析器：仅覆盖 changelog 所需的标题/列表/代码块/行内格式。
+      // 有意不复用聊天 WebView 的完整解析器（webviewChatScriptMarkdown.ts）——
+      // 后者包含 KaTeX/Mermaid/流媒体等聊天专用逻辑且依赖聊天面板的 DOM 状态，
+      // 引入设置中心只会增加体积与失败面（KISS/YAGNI）。
       function renderMarkdownToHtml(markdown) {
         const lines = String(markdown || '').replace(/\\r\\n/g, '\\n').split('\\n');
         const html = [];

@@ -42,6 +42,35 @@ export function getModalsJs(defaultTitleSummaryPrompt: string): string {
         closeFetchModelsModal();
       });
 
+      if (dom.fetchModelsAddAllBtn) {
+        dom.fetchModelsAddAllBtn.addEventListener('click', () => {
+          if (!fetchModelsModalProviderId) {
+            return;
+          }
+          const provider = getProviderById(fetchModelsModalProviderId);
+          if (!provider) {
+            return;
+          }
+          const allModels = mergeModels(fetchedModelsByProvider[provider.id] || [], 'fetched');
+          const keyword = fetchModelsSearchKeyword.trim().toLowerCase();
+          const filtered = !keyword
+            ? allModels
+            : allModels.filter((model) => {
+                const haystack = (model.id + ' ' + model.name).toLowerCase();
+                return haystack.includes(keyword);
+              });
+          const selectedIds = new Set(getSelectedModelIds(provider));
+          const modelIds = filtered
+            .filter((model) => !selectedIds.has(model.id))
+            .map((model) => model.id);
+          if (!modelIds.length) {
+            return;
+          }
+          addAllFetchedModelsToProvider(fetchModelsModalProviderId, modelIds);
+          renderAll();
+        });
+      }
+
       dom.fetchModelsModal.addEventListener('click', (event) => {
         if (event.target === dom.fetchModelsModal) {
           closeFetchModelsModal();
@@ -63,12 +92,8 @@ export function getModalsJs(defaultTitleSummaryPrompt: string): string {
         manualModelModalState.draft.name = dom.manualModelName.value;
       });
 
-      dom.manualModelKind.addEventListener('change', () => {
-        if (!manualModelModalState) {
-          return;
-        }
-        manualModelModalState.draft.kind = dom.manualModelKind.value || 'chat';
-      });
+      // Manual model kind uses CustomSelect; value updates are handled by the
+      // CustomSelect onChange callback registered in renderManualModelModal.
 
       dom.manualModelCapabilities.addEventListener('change', (event) => {
         const target = event.target;
@@ -137,13 +162,9 @@ export function getModalsJs(defaultTitleSummaryPrompt: string): string {
       });
 
       // Default models and title summary prompt
-      dom.defaultAssistantModel.addEventListener('change', () => {
-        vscode.postMessage({ type: 'saveDefaultAssistant', payload: { assistant: dom.defaultAssistantModel.value } });
-      });
-
-      dom.defaultTitleSummaryModel.addEventListener('change', () => {
-        vscode.postMessage({ type: 'saveDefaultTitleSummary', payload: { titleSummary: dom.defaultTitleSummaryModel.value } });
-      });
+      // Note: default models use CustomSelect; the native 'change' listener is no-op
+      // because CustomSelect updates value programmatically. Real changes are handled
+      // by the onChange callback registered when initializing CustomSelect.
 
       dom.editTitleSummaryPromptBtn.addEventListener('click', () => {
         openTitleSummaryPromptModal();

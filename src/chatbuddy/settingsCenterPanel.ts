@@ -13,6 +13,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 import { getProviderModelOptions } from './modelCatalog';
+import type { ModalResult } from './modalTypes';
 import { getLanguageOptions, getStrings } from './i18n';
 import { getPanelIconPath } from './panelIcon';
 import { McpRuntime } from './mcpRuntime';
@@ -104,16 +105,23 @@ export class SettingsCenterPanelController {
       const strings = this.getStrings();
       this.panel = vscode.window.createWebviewPanel('chatbuddy.settingsCenterPanel', strings.settingsViewTitle, vscode.ViewColumn.One, {
         enableScripts: true,
-        retainContextWhenHidden: true
+        retainContextWhenHidden: true,
+        // 设置中心资源全部内联（CSS/JS/字体 data URI），不加载任何本地资源，收紧攻击面
+        localResourceRoots: []
       });
       this.panel.webview.html = getSettingsCenterHtml(this.panel.webview);
-      const messageListener = this.panel.webview.onDidReceiveMessage((message: SettingsCenterMessage) => {
+      const messageListener = this.panel.webview.onDidReceiveMessage(
+        (message: SettingsCenterMessage | { type: 'modalResult'; id: string; result: ModalResult }) => {
+        if (message.type === 'modalResult') {
+          this.vscodeServices.handleModalResult(message);
+          return;
+        }
         if (message.type === 'switchSection') {
           this.activeSection = normalizeSection(message.section);
           this.updatePanelPresentation();
           return;
         }
-        handleSettingsMessage(message, this.handlerDeps).catch((err) => {
+        handleSettingsMessage(message as SettingsCenterMessage, this.handlerDeps).catch((err) => {
           const name = err instanceof Error ? err.name : '';
           if (name !== 'Canceled' && name !== 'AbortError') {
             warn('Settings center message error:', err);
@@ -122,7 +130,13 @@ export class SettingsCenterPanelController {
       });
       this.panel.onDidDispose(() => {
         messageListener.dispose();
+        this.vscodeServices.unregisterModalPostMessage('chatbuddy.settingsCenter');
         this.panel = undefined;
+      });
+      this.vscodeServices.registerModalPostMessage('chatbuddy.settingsCenter', (msg: unknown) => {
+        if (this.panel) {
+          postMessageSafely(this.panel.webview.postMessage(msg));
+        }
       });
       this.updatePanelPresentation();
       this.postState();

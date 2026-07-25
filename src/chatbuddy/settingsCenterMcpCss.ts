@@ -65,7 +65,7 @@ export function getSettingsCenterMcpCss(): string {
       }
 
       .mcp-status-dot.mcp-status-fail {
-        background: var(--vscode-inputValidation-errorBorder, #be1100);
+        background: var(--vscode-inputValidation-errorBorder, var(--color-error));
       }
 
       .mcp-tool-count {

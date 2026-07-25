@@ -4,6 +4,9 @@
 export function getDefaultModelsJs(defaultTitleSummaryPrompt: string): string {
   const escapedPrompt = JSON.stringify(defaultTitleSummaryPrompt);
   return `
+      var defaultAssistantModelSelect = null;
+      var defaultTitleSummaryModelSelect = null;
+
       function renderDefaultModels() {
         const strings = runtimeState.strings || {};
         dom.defaultAssistantModelLabel.textContent = strings.defaultAssistantModelLabel || '';
@@ -14,9 +17,28 @@ export function getDefaultModelsJs(defaultTitleSummaryPrompt: string): string {
             ? defaults.assistant.providerId + ':' + defaults.assistant.modelId
             : '';
         const invalidRef = runtimeState.invalidDefaultSelection || '';
-        // Safe: buildModelSelectOptions escapes all values via escapeHtml()
-        dom.defaultAssistantModel.innerHTML = buildModelSelectOptions(invalidRef);
-        dom.defaultAssistantModel.value = currentRef || '';
+
+        // 初始化默认助手模型自定义下拉组件
+        if (dom.defaultAssistantModel && window.CustomSelect) {
+          var assistantItems = buildModelSelectOptions(invalidRef);
+          if (defaultAssistantModelSelect) {
+            defaultAssistantModelSelect.setItems(assistantItems);
+            defaultAssistantModelSelect.setValue(currentRef || '');
+          } else {
+            defaultAssistantModelSelect = new CustomSelect(dom.defaultAssistantModel, {
+              items: assistantItems,
+              value: currentRef || '',
+              placeholder: strings.noneOption || 'None',
+              onChange: function(value) {
+                var parts = (value || '').split(':');
+                var providerId = parts[0] || '';
+                var modelId = parts.slice(1).join(':') || '';
+                vscode.postMessage({ type: 'saveDefaultAssistant', payload: { assistant: value } });
+              }
+            });
+          }
+        }
+
         dom.defaultAssistantModelHelp.textContent = invalidRef ? strings.invalidDefaultModelHint || '' : '';
         dom.defaultAssistantModelHelp.className = invalidRef ? 'help invalid' : 'help';
 
@@ -27,9 +49,25 @@ export function getDefaultModelsJs(defaultTitleSummaryPrompt: string): string {
           defaults.titleSummary && defaults.titleSummary.providerId && defaults.titleSummary.modelId
             ? defaults.titleSummary.providerId + ':' + defaults.titleSummary.modelId
             : '';
-        // Safe: buildModelSelectOptions escapes all values via escapeHtml()
-        dom.defaultTitleSummaryModel.innerHTML = buildModelSelectOptions('');
-        dom.defaultTitleSummaryModel.value = titleSummaryRef || '';
+
+        // 初始化标题总结模型自定义下拉组件
+        if (dom.defaultTitleSummaryModel && window.CustomSelect) {
+          var titleSummaryItems = buildModelSelectOptions('');
+          if (defaultTitleSummaryModelSelect) {
+            defaultTitleSummaryModelSelect.setItems(titleSummaryItems);
+            defaultTitleSummaryModelSelect.setValue(titleSummaryRef || '');
+          } else {
+            defaultTitleSummaryModelSelect = new CustomSelect(dom.defaultTitleSummaryModel, {
+              items: titleSummaryItems,
+              value: titleSummaryRef || '',
+              placeholder: strings.noneOption || 'None',
+              onChange: function(value) {
+                vscode.postMessage({ type: 'saveDefaultTitleSummary', payload: { titleSummary: value } });
+              }
+            });
+          }
+        }
+
         dom.defaultTitleSummaryModelHelp.textContent = '';
         dom.defaultTitleSummaryModelHelp.className = 'help';
 

@@ -120,6 +120,10 @@ export function getModelConfigModelsRendererJs(): string {
         dom.fetchModelsModalSearch.placeholder = isLoading
           ? strings.providerFetchModalLoading || strings.providerFetchModalSearchPlaceholder || ''
           : strings.providerFetchModalSearchPlaceholder || '';
+        if (dom.fetchModelsAddAllBtn) {
+          dom.fetchModelsAddAllBtn.textContent = strings.providerFetchAddAllAction || 'Add All';
+          dom.fetchModelsAddAllBtn.disabled = isLoading;
+        }
 
         if (isLoading) {
           dom.fetchModelsModalList.textContent = '';
@@ -148,6 +152,7 @@ export function getModelConfigModelsRendererJs(): string {
 
         const allModels = mergeModels(fetchedModelsByProvider[provider.id] || [], 'fetched');
         if (!allModels.length) {
+          if (dom.fetchModelsAddAllBtn) { dom.fetchModelsAddAllBtn.disabled = true; }
           // Safe: renderModelEmptyState escapes its content via escapeHtml()
           dom.fetchModelsModalList.innerHTML = renderModelEmptyState('providerFetchModalEmpty');
           return;
@@ -161,9 +166,16 @@ export function getModelConfigModelsRendererJs(): string {
               return haystack.includes(keyword);
             });
         if (!filtered.length) {
+          if (dom.fetchModelsAddAllBtn) { dom.fetchModelsAddAllBtn.disabled = true; }
           // Safe: renderModelEmptyState escapes its content via escapeHtml()
           dom.fetchModelsModalList.innerHTML = renderModelEmptyState('providerFetchModalSearchEmpty');
           return;
+        }
+
+        if (dom.fetchModelsAddAllBtn) {
+          const selectedIds = new Set(getSelectedModelIds(provider));
+          const addableCount = filtered.filter((model) => !selectedIds.has(model.id)).length;
+          dom.fetchModelsAddAllBtn.disabled = !filtered.length || addableCount === 0;
         }
 
         const selectedIds = new Set(getSelectedModelIds(provider));
@@ -209,6 +221,8 @@ export function getModelConfigModelsRendererJs(): string {
           .join('');
       }
 
+      var manualModelKindSelect = null;
+
       function renderManualModelModal() {
         const strings = runtimeState.strings || {};
         if (!manualModelModalState) {
@@ -217,7 +231,11 @@ export function getModelConfigModelsRendererJs(): string {
           dom.manualModelId.readOnly = false;
           dom.manualModelId.classList.remove('readonly');
           dom.manualModelName.value = '';
-          dom.manualModelKind.value = 'chat';
+          if (manualModelKindSelect) {
+            manualModelKindSelect.setValue('chat');
+          } else if (dom.manualModelKind) {
+            dom.manualModelKind.value = 'chat';
+          }
           for (const cb of dom.manualModelCapabilities.querySelectorAll('input[type="checkbox"]')) {
             cb.checked = false;
           }
@@ -234,17 +252,27 @@ export function getModelConfigModelsRendererJs(): string {
         dom.manualModelId.readOnly = isFetched;
         dom.manualModelId.classList.toggle('readonly', isFetched);
         const currentKind = manualModelModalState.draft.kind || 'chat';
-        dom.manualModelKind.value = currentKind;
-        for (const opt of dom.manualModelKind.options) {
-          const kindKey = opt.value;
-          switch (kindKey) {
-            case 'chat': opt.textContent = strings.modelKindChat || 'Text'; break;
-            case 'image': opt.textContent = strings.modelKindImage || 'Image'; break;
-            case 'video': opt.textContent = strings.modelKindVideo || 'Video'; break;
-            case 'audio': opt.textContent = strings.modelKindAudio || 'Audio'; break;
-            case 'embedding': opt.textContent = strings.modelKindEmbedding || 'Embedding'; break;
-            case 'rerank': opt.textContent = strings.modelKindRerank || 'Rerank'; break;
-          }
+        const kindItems = [
+          { value: 'chat', label: strings.modelKindChat || 'Text' },
+          { value: 'image', label: strings.modelKindImage || 'Image' },
+          { value: 'video', label: strings.modelKindVideo || 'Video' },
+          { value: 'audio', label: strings.modelKindAudio || 'Audio' },
+          { value: 'embedding', label: strings.modelKindEmbedding || 'Embedding' },
+          { value: 'rerank', label: strings.modelKindRerank || 'Rerank' }
+        ];
+        if (manualModelKindSelect) {
+          manualModelKindSelect.setItems(kindItems);
+          manualModelKindSelect.setValue(currentKind);
+        } else if (dom.manualModelKind && window.CustomSelect) {
+          manualModelKindSelect = new CustomSelect(dom.manualModelKind, {
+            items: kindItems,
+            value: currentKind,
+            placeholder: strings.selectModelKindPlaceholder || 'Select model type...',
+            onChange: function(value) {
+              if (!manualModelModalState) { return; }
+              manualModelModalState.draft.kind = value || 'chat';
+            }
+          });
         }
         const caps = manualModelModalState.draft.capabilities || {};
         for (const cb of dom.manualModelCapabilities.querySelectorAll('input[type="checkbox"]')) {
@@ -252,12 +280,9 @@ export function getModelConfigModelsRendererJs(): string {
           cb.checked = !!caps[key];
         }
         for (const desc of getCapabilityDescriptors()) {
-          const cb = dom.manualModelCapabilities.querySelector('input[data-cap="' + desc.key + '"]');
-          if (cb) {
-            const span = cb.nextElementSibling;
-            if (span) {
-              span.textContent = desc.label;
-            }
+          const label = dom.manualModelCapabilities.querySelector('[data-cap-label="' + desc.key + '"]');
+          if (label) {
+            label.textContent = desc.label;
           }
         }
         openModal(dom.manualModelModal);

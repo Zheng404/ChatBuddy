@@ -4,6 +4,8 @@
  */
 export function getMcpModalJs(): string {
   return `
+      var mcpModalTransportSelect = null;
+
       function openMcpServerModal(mode, idx) {
         mcpModalMode = mode;
         mcpModalEditIdx = typeof idx === 'number' ? idx : -1;
@@ -19,10 +21,27 @@ export function getMcpModalJs(): string {
         dom.mcpModalNameLabel.textContent = strings.mcpServerNameLabel || '';
         dom.mcpModalTransportLabel.textContent = strings.mcpServerTransportLabel || '';
         dom.mcpModalName.value = server.name || '';
-        dom.mcpModalTransport.value = server.transport || 'stdio';
         dom.mcpModalCancelBtn.textContent = strings.cancelAction || 'Cancel';
         dom.mcpModalSaveBtn.textContent = strings.saveAction || 'Save';
         renderMcpModalFields();
+        if (mcpModalTransportSelect) {
+          mcpModalTransportSelect.setValue(server.transport || 'stdio');
+        } else if (dom.mcpModalTransport && window.CustomSelect) {
+          mcpModalTransportSelect = new CustomSelect(dom.mcpModalTransport, {
+            items: [
+              { value: 'stdio', label: strings.mcpTransportStdio || 'stdio' },
+              { value: 'streamableHttp', label: strings.mcpTransportHttp || 'HTTP' },
+              { value: 'sse', label: strings.mcpTransportSse || 'SSE' }
+            ],
+            value: server.transport || 'stdio',
+            placeholder: strings.selectTransportPlaceholder || 'Select transport...',
+            onChange: function(value) {
+              if (!mcpModalDraft) { return; }
+              mcpModalDraft.transport = value || 'stdio';
+              renderMcpModalFields();
+            }
+          });
+        }
         openModal(dom.mcpServerModal, dom.mcpModalName);
       }
 
@@ -30,7 +49,7 @@ export function getMcpModalJs(): string {
         var strings = runtimeState.strings || {};
         var server = mcpModalDraft;
         if (!server) { return; }
-        var transport = dom.mcpModalTransport.value || server.transport || 'stdio';
+        var transport = (mcpModalTransportSelect ? mcpModalTransportSelect.getValue() : (dom.mcpModalTransport.value || '')) || server.transport || 'stdio';
         var fieldsHtml = '';
         var transportHelp = '';
         if (transport === 'stdio') {
@@ -94,12 +113,12 @@ export function getMcpModalJs(): string {
               '<button class="mcp-add-row-btn" id="mcpModalAddHeaderBtn" type="button">' + escapeHtml(strings.mcpAddHeaderAction || '+ Header') + '</button>' +
             '</div>';
         }
-        var groupOptions = '<option value="">' + escapeHtml(strings.mcpUngroupedLabel || 'Ungrouped') + '</option>' +
-          mcpGroups.map((g) => '<option value="' + escapeHtml(g.id) + '"' + (g.id === server.groupId ? ' selected' : '') + '>' + escapeHtml(g.name) + '</option>').join('');
+        var groupItems = mcpGroups.map((g) => ({ value: g.id, label: g.name }));
+        groupItems.unshift({ value: '', label: strings.mcpUngroupedLabel || 'Ungrouped' });
         fieldsHtml +=
           '<div class="field">' +
             '<label>' + escapeHtml(strings.mcpMoveToGroup || 'Group') + '</label>' +
-            '<select id="mcpModalGroup">' + groupOptions + '</select>' +
+            '<div class="custom-select" id="mcpModalGroup" data-items="' + escapeHtml(JSON.stringify(groupItems)) + '" data-value="' + escapeHtml(server.groupId || '') + '"></div>' +
           '</div>' +
           '<div class="field">' +
             '<label>' + escapeHtml(strings.mcpServerTimeoutLabel || '') + '</label>' +
@@ -112,6 +131,27 @@ export function getMcpModalJs(): string {
       }
 
       function bindMcpModalFieldEvents() {
+        var strings = runtimeState.strings || {};
+        // 初始化自定义下拉组件
+        var groupSelectEl = document.getElementById('mcpModalGroup');
+        if (groupSelectEl && window.CustomSelect) {
+          var items = [];
+          try {
+            items = JSON.parse(groupSelectEl.dataset.items || '[]');
+          } catch (e) { items = []; }
+          var currentValue = groupSelectEl.dataset.value || '';
+          var groupSelect = new CustomSelect(groupSelectEl, {
+            items: items,
+            value: currentValue,
+            placeholder: strings.mcpSelectGroupPlaceholder || '请选择分组...',
+            onChange: function(value) {
+              if (mcpModalDraft) {
+                mcpModalDraft.groupId = value;
+              }
+            }
+          });
+        }
+
         var addArgBtn = document.getElementById('mcpModalAddArgBtn');
         if (addArgBtn) {
           addArgBtn.addEventListener('click', () => {
@@ -183,7 +223,7 @@ export function getMcpModalJs(): string {
       function syncMcpModalDraftFromFields() {
         if (!mcpModalDraft) { return; }
         mcpModalDraft.name = (dom.mcpModalName.value || '').trim();
-        mcpModalDraft.transport = dom.mcpModalTransport.value || 'stdio';
+        mcpModalDraft.transport = (mcpModalTransportSelect ? mcpModalTransportSelect.getValue() : (dom.mcpModalTransport.value || '')) || 'stdio';
         if (mcpModalDraft.transport === 'stdio') {
           var cmdEl = document.getElementById('mcpModalCommand');
           mcpModalDraft.command = cmdEl ? cmdEl.value : '';
@@ -207,8 +247,7 @@ export function getMcpModalJs(): string {
         }
         var timeoutEl = document.getElementById('mcpModalTimeout');
         mcpModalDraft.timeoutMs = timeoutEl ? Math.max(1000, parseInt(timeoutEl.value, 10) || 30000) : 30000;
-        var groupEl = document.getElementById('mcpModalGroup');
-        mcpModalDraft.groupId = groupEl && groupEl.value ? groupEl.value : undefined;
+        // groupId 已通过自定义下拉组件的 onChange 回调更新
       }
 
       function closeMcpServerModal() {
