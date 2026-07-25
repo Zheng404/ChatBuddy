@@ -74,12 +74,12 @@ bun.lockb
 # -----------------------------------------------------------------------------
 # Documentation (exclude but keep LICENSE and nls files)
 # -----------------------------------------------------------------------------
-CHANGELOG.md
 README*.md
 !LICENSE
 !LICENSE.md
 !LICENSE.txt
 *.md
+!CHANGELOG.md
 !package.nls*.json
 
 # -----------------------------------------------------------------------------
