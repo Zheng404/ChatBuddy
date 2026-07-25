@@ -24,12 +24,12 @@ import {
   ProviderProfile
 } from './types';
 import { ChatStorage } from './chatStorage';
+import { TemplateStateService } from './stateRepositoryTemplateService';
 import { cloneAssistant, cloneGroup, cloneMcpServer, cloneMcpSettings, cloneProvider, cloneTemplate } from './stateClone';
 import { unwrapImportedState, unwrapImportedStorageBackup } from './stateHelpers';
-import { sanitizeAssistantName, sanitizeAssistantNote } from './security';
 import { createInitialState, sanitizeSettings } from './stateSanitizers';
 import { AssistantStateService } from './stateRepositoryAssistantService';
-import { createId, nowTs, warn } from './utils';
+import { warn } from './utils';
 import {
   applyProviderApiKeysToSettings,
   extractProviderApiKeys,
@@ -97,14 +97,9 @@ export interface UpdateAssistantInput {
   presencePenalty?: number;
   frequencyPenalty?: number;
   streaming?: boolean;
+  failoverStreaming?: boolean;
   avatar?: string;
   enabledMcpServerIds?: string[];
-  overrides?: AssistantProfile['overrides'];
-  stopSequences?: string[];
-  seed?: number;
-  responseFormat?: AssistantProfile['responseFormat'];
-  toolChoice?: AssistantProfile['toolChoice'];
-  geminiSafetyLevel?: AssistantProfile['geminiSafetyLevel'];
   failoverModelRefs?: string[];
 }
 
@@ -160,6 +155,15 @@ export class ChatStateRepository {
     getSessionPanelCollapsed: () => this.getUiSessionPanelCollapsed(),
     setSessionPanelCollapsed: (collapsed) => this.setUiSessionPanelCollapsed(collapsed),
     getLanguage: () => this.vscodeServices.env.language
+  });
+  private readonly templateStateService = new TemplateStateService({
+    getState: () => this.state,
+    bumpVersion: () => this.bump(),
+    persistLater: () => {
+      this.schedulePersist();
+    },
+    createAssistant: (input) => this.assistantStateService.createAssistant(input),
+    updateAssistant: (assistantId, patch) => this.assistantStateService.updateAssistant(assistantId, patch)
   });
   private readonly persistenceService = new StatePersistenceService({
     storage: this.storage,
@@ -255,8 +259,8 @@ export class ChatStateRepository {
     this.persistenceService.hydrateStateFromStorage();
     this.persistenceService.hydrateProviderApiKeysFromStorage();
     this.state.settings = applyProviderApiKeysToSettings(this.providerApiKeys, this.state.settings);
-    normalizeLocalizedDefaultTitles(this.storage, this.state.settings.locale);
-    normalizeTitleSourceConsistency(this.storage, this.state.settings.locale);
+    await normalizeLocalizedDefaultTitles(this.storage, this.state.settings.locale);
+    await normalizeTitleSourceConsistency(this.storage, this.state.settings.locale);
 
     await this.markUiStateMigrationDone();
 
@@ -409,7 +413,7 @@ export class ChatStateRepository {
    * 更新全局设置，并自动清理无效的 MCP 服务器引用。
    * @param settings - 新的设置对象
    */
-  public updateSettings(settings: ChatBuddySettings): void {
+  public async updateSettings(settings: ChatBuddySettings): Promise<void> {
     const normalized = sanitizeSettings(settings);
     this.providerApiKeys = extractProviderApiKeys(normalized.providers);
     this.state.settings = applyProviderApiKeysToSettings(this.providerApiKeys, normalized);
@@ -419,7 +423,7 @@ export class ChatStateRepository {
       enabledMcpServerIds: assistant.enabledMcpServerIds.filter((serverId) => validMcpServerIds.has(serverId))
     }));
     this.bump(); // 立即失效缓存，确保后续 getState() 返回最新状态
-    normalizeLocalizedDefaultTitles(this.storage, normalized.locale);
+    await normalizeLocalizedDefaultTitles(this.storage, normalized.locale);
     // persist() 已内嵌 API keys 合并，无需单独调用 persistSecrets
     this.schedulePersist();
   }
@@ -439,7 +443,7 @@ export class ChatStateRepository {
    * @returns 模板数组
    */
   public getTemplates(): AssistantTemplate[] {
-    return this.state.templates.map(cloneTemplate);
+    return this.templateStateService.getTemplates();
   }
 
   /**
@@ -450,36 +454,7 @@ export class ChatStateRepository {
    * @returns 新创建的模板，若助手不存在则返回 undefined
    */
   public saveAsTemplate(assistantId: string, name: string, description?: string): AssistantTemplate | undefined {
-    const assistant = this.state.assistants.find((a) => a.id === assistantId);
-    if (!assistant) {
-      return undefined;
-    }
-    const timestamp = nowTs();
-    const sanitizedName = sanitizeAssistantName(name) || 'Untitled Template';
-    const template: AssistantTemplate = {
-      id: createId('tpl'),
-      name: sanitizedName,
-      // description 是描述性文本，使用更宽松的 sanitizer（与 assistant.note 一致）
-      description: description ? sanitizeAssistantNote(description) : undefined,
-      avatar: assistant.avatar,
-      systemPrompt: assistant.systemPrompt,
-      greeting: assistant.greeting,
-      questionPrefix: assistant.questionPrefix,
-      temperature: assistant.temperature,
-      topP: assistant.topP,
-      maxTokens: assistant.maxTokens,
-      contextCount: assistant.contextCount,
-      presencePenalty: assistant.presencePenalty,
-      frequencyPenalty: assistant.frequencyPenalty,
-      enabledMcpServerIds: [...assistant.enabledMcpServerIds],
-      streaming: assistant.streaming,
-      createdAt: timestamp,
-      updatedAt: timestamp
-    };
-    this.state.templates.push(template);
-    this.bump();
-    this.schedulePersist();
-    return cloneTemplate(template);
+    return this.templateStateService.saveAsTemplate(assistantId, name, description);
   }
 
   /**
@@ -488,31 +463,7 @@ export class ChatStateRepository {
    * @returns 新创建的助手配置，若模板不存在则返回 undefined
    */
   public createAssistantFromTemplate(templateId: string): AssistantProfile | undefined {
-    const template = this.state.templates.find((t) => t.id === templateId);
-    if (!template) {
-      return undefined;
-    }
-    const assistant = this.assistantStateService.createAssistant({
-      name: template.name,
-      note: template.description
-    });
-    // Apply template configuration
-    this.assistantStateService.updateAssistant(assistant.id, {
-      avatar: template.avatar,
-      systemPrompt: template.systemPrompt,
-      greeting: template.greeting,
-      questionPrefix: template.questionPrefix,
-      temperature: template.temperature,
-      topP: template.topP,
-      maxTokens: template.maxTokens,
-      contextCount: template.contextCount,
-      presencePenalty: template.presencePenalty,
-      frequencyPenalty: template.frequencyPenalty,
-      enabledMcpServerIds: template.enabledMcpServerIds,
-      streaming: template.streaming
-    });
-    const result = this.state.assistants.find((a) => a.id === assistant.id);
-    return result ? cloneAssistant(result) : undefined;
+    return this.templateStateService.createAssistantFromTemplate(templateId);
   }
 
   /**
@@ -521,14 +472,7 @@ export class ChatStateRepository {
    * @returns 是否成功删除
    */
   public deleteTemplate(templateId: string): boolean {
-    const index = this.state.templates.findIndex((t) => t.id === templateId);
-    if (index === -1) {
-      return false;
-    }
-    this.state.templates.splice(index, 1);
-    this.bump();
-    this.schedulePersist();
-    return true;
+    return this.templateStateService.deleteTemplate(templateId);
   }
 
   /**
@@ -538,15 +482,7 @@ export class ChatStateRepository {
    * @returns 是否成功重命名
    */
   public renameTemplate(templateId: string, name: string): boolean {
-    const template = this.state.templates.find((t) => t.id === templateId);
-    if (!template || !name.trim()) {
-      return false;
-    }
-    template.name = sanitizeAssistantName(name) || template.name;
-    template.updatedAt = nowTs();
-    this.bump();
-    this.schedulePersist();
-    return true;
+    return this.templateStateService.renameTemplate(templateId, name);
   }
 
   /**
@@ -633,7 +569,7 @@ export class ChatStateRepository {
    * 导出完整备份数据（含所有状态、会话和 KV 存储）。
    * @returns 完整备份数据对象
    */
-  public exportBackupData(): ChatBuddyBackupData {
+  public async exportBackupData(): Promise<ChatBuddyBackupData> {
     const state = this.getState();
     return {
       schema: BACKUP_SCHEMA,
@@ -644,7 +580,7 @@ export class ChatStateRepository {
         layoutVersion: COMPASS_LAYOUT_VERSION,
         structuredState: persistedStateLiteToStructuredStateDocument(state),
         providerApiKeys: { ...this.providerApiKeys },
-        sessions: this.storageReady ? this.storage.listAllSessions() : [],
+        sessions: this.storageReady ? await this.storage.listAllSessions() : [],
         kv: this.storageReady ? this.storage.listAllKv() : {}
       }
     };
@@ -677,8 +613,8 @@ export class ChatStateRepository {
     this.ensureStorageReady();
     this.storage.replaceAllSessions(merged.sessions, false);
     this.storage.replaceAllKv(storageBackup?.kv ?? {}, false);
-    normalizeLocalizedDefaultTitles(this.storage, this.state.settings.locale);
-    normalizeTitleSourceConsistency(this.storage, this.state.settings.locale);
+    await normalizeLocalizedDefaultTitles(this.storage, this.state.settings.locale);
+    await normalizeTitleSourceConsistency(this.storage, this.state.settings.locale);
     this.bump();
     await this.persistenceService.persistSecrets();
     await this.persistenceService.persist();
@@ -794,12 +730,16 @@ export class ChatStateRepository {
   }
 
   /**
-   * 切换助手的置顶状态。
-   * @param assistantId - 助手 ID
-   * @returns 更新后的助手配置，助手不存在时返回 undefined
+   * 根据前端给出的顺序重新分配活跃助手的 sortOrder，可同时跨分组移动助手。
+   *
+   * 校验失败（数量不匹配、重复 ID、包含非活跃助手、groupChanges 引用不存在的助手/分组）
+   * 时抛错并保持状态不变。
+   *
+   * @param orderedIds 所有活跃助手的 ID 按目标顺序排列
+   * @param groupChanges 可选的 { [assistantId]: targetGroupId } 映射，用于跨分组拖拽
    */
-  public toggleAssistantPinned(assistantId: string): AssistantProfile | undefined {
-    return this.assistantStateService.toggleAssistantPinned(assistantId);
+  public reorderAssistants(orderedIds: string[], groupChanges?: Record<string, string>): void {
+    this.assistantStateService.reorderAssistants(orderedIds, groupChanges);
   }
 
   /**
@@ -870,7 +810,7 @@ export class ChatStateRepository {
    * @param keyword - 搜索关键字
    * @returns 匹配的会话 ID 数组
    */
-  public searchSessionContent(assistantId: string, keyword: string): string[] {
+  public async searchSessionContent(assistantId: string, keyword: string): Promise<string[]> {
     if (!this.storageReady) {
       return [];
     }
@@ -882,7 +822,7 @@ export class ChatStateRepository {
    * @param assistantId - 可选的助手 ID，不传入则使用当前选中助手
    * @returns 会话详情，无选中会话时返回 undefined
    */
-  public getSelectedSession(assistantId?: string): ChatSessionDetail | undefined {
+  public async getSelectedSession(assistantId?: string): Promise<ChatSessionDetail | undefined> {
     return this.sessionStateService.getSelectedSession(assistantId);
   }
 
@@ -900,7 +840,7 @@ export class ChatStateRepository {
    * @param sessionId - 会话 ID
    * @returns 会话详情，未找到时返回 undefined
    */
-  public getSessionById(sessionId: string): ChatSessionDetail | undefined {
+  public async getSessionById(sessionId: string): Promise<ChatSessionDetail | undefined> {
     return this.sessionStateService.getSessionById(sessionId);
   }
 
@@ -927,7 +867,7 @@ export class ChatStateRepository {
    * @param sessionId - 会话 ID
    * @param title - 新标题
    */
-  public renameSession(assistantId: string, sessionId: string, title: string): void {
+  public async renameSession(assistantId: string, sessionId: string, title: string): Promise<void> {
     this.sessionStateService.renameSession(assistantId, sessionId, title);
   }
 
@@ -937,7 +877,7 @@ export class ChatStateRepository {
    * @param sessionId - 会话 ID
    * @param title - 生成的标题
    */
-  public generateSessionTitle(assistantId: string, sessionId: string, title: string): void {
+  public async generateSessionTitle(assistantId: string, sessionId: string, title: string): Promise<void> {
     this.sessionStateService.generateSessionTitle(assistantId, sessionId, title);
   }
 
@@ -967,7 +907,7 @@ export class ChatStateRepository {
    * @param message - 要追加的消息对象
    * @returns 更新后的会话详情
    */
-  public appendMessage(assistantId: string, sessionId: string, message: ChatMessage): ChatSessionDetail {
+  public async appendMessage(assistantId: string, sessionId: string, message: ChatMessage): Promise<ChatSessionDetail> {
     return this.sessionStateService.appendMessage(assistantId, sessionId, message);
   }
 
@@ -979,12 +919,12 @@ export class ChatStateRepository {
    * @param persist - 是否立即持久化
    * @returns 更新后的会话详情
    */
-  public updateLastAssistantMessage(
+  public async updateLastAssistantMessage(
     assistantId: string,
     sessionId: string,
     updater: (current: ChatMessage | undefined) => ChatMessage,
     persist = true
-  ): ChatSessionDetail {
+  ): Promise<ChatSessionDetail> {
     return this.sessionStateService.updateLastAssistantMessage(assistantId, sessionId, updater, persist);
   }
 
@@ -995,7 +935,7 @@ export class ChatStateRepository {
    * @param keepCount - 要保留的消息数量
    * @returns 更新后的会话详情，会话不存在时返回 undefined
    */
-  public truncateSessionMessages(assistantId: string, sessionId: string, keepCount: number): ChatSessionDetail | undefined {
+  public async truncateSessionMessages(assistantId: string, sessionId: string, keepCount: number): Promise<ChatSessionDetail | undefined> {
     return this.sessionStateService.truncateSessionMessages(assistantId, sessionId, keepCount);
   }
 
@@ -1006,7 +946,7 @@ export class ChatStateRepository {
    * @param messageId - 消息 ID
    * @returns 更新后的会话详情，消息不存在时返回 undefined
    */
-  public deleteMessage(assistantId: string, sessionId: string, messageId: string): ChatSessionDetail | undefined {
+  public async deleteMessage(assistantId: string, sessionId: string, messageId: string): Promise<ChatSessionDetail | undefined> {
     return this.sessionStateService.deleteMessage(assistantId, sessionId, messageId);
   }
 
@@ -1018,7 +958,7 @@ export class ChatStateRepository {
    * @param newContent - 新内容
    * @returns 更新后的会话详情，消息不存在时返回 undefined
    */
-  public editMessage(assistantId: string, sessionId: string, messageId: string, newContent: string): ChatSessionDetail | undefined {
+  public async editMessage(assistantId: string, sessionId: string, messageId: string, newContent: string): Promise<ChatSessionDetail | undefined> {
     return this.sessionStateService.editMessage(assistantId, sessionId, messageId, newContent);
   }
 
@@ -1030,7 +970,7 @@ export class ChatStateRepository {
    * @param newContent - 新内容
    * @returns 更新后的会话详情，消息不存在时返回 undefined
    */
-  public editMessageAndTruncateAfter(assistantId: string, sessionId: string, messageId: string, newContent: string): ChatSessionDetail | undefined {
+  public async editMessageAndTruncateAfter(assistantId: string, sessionId: string, messageId: string, newContent: string): Promise<ChatSessionDetail | undefined> {
     return this.sessionStateService.editMessageAndTruncateAfter(assistantId, sessionId, messageId, newContent);
   }
 
@@ -1040,7 +980,7 @@ export class ChatStateRepository {
    * @param sessionId - 会话 ID
    * @returns 更新后的会话详情，会话不存在时返回 undefined
    */
-  public clearSessionMessages(assistantId: string, sessionId: string): ChatSessionDetail | undefined {
+  public async clearSessionMessages(assistantId: string, sessionId: string): Promise<ChatSessionDetail | undefined> {
     return this.sessionStateService.clearSessionMessages(assistantId, sessionId);
   }
 

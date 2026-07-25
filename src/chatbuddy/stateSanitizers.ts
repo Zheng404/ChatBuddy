@@ -312,7 +312,8 @@ export function sanitizeSettings(raw: unknown): ChatBuddySettings {
       saved.locale === 'zh-CN' || saved.locale === 'en' || saved.locale === 'auto'
         ? saved.locale
         : DEFAULT_SETTINGS.locale,
-    sendShortcut: saved.sendShortcut === 'ctrlEnter' ? 'ctrlEnter' : 'enter',
+    sendShortcut:
+      saved.sendShortcut === 'ctrlEnter' || saved.sendShortcut === 'shiftEnter' ? saved.sendShortcut : 'enter',
     chatTabMode: saved.chatTabMode === 'multi' ? 'multi' : 'single',
     localBackup: sanitizeLocalBackupSettings(saved.localBackup)
   };
@@ -409,6 +410,62 @@ export function sanitizeGroups(rawGroups: unknown): AssistantGroup[] {
   return [defaultGroup, ...customGroups, deletedGroup];
 }
 
+/** 归一化助手的分组 ID：已删除助手归入回收站分组，无效分组回退到默认分组 */
+function sanitizeAssistantGroupId(
+  source: Partial<AssistantProfile>,
+  isDeleted: boolean,
+  groupIds: Set<string>
+): string {
+  if (isDeleted) {
+    return DELETED_GROUP_ID;
+  }
+  if (typeof source.groupId === 'string' && groupIds.has(source.groupId)) {
+    return source.groupId;
+  }
+  return groupIds.has(DEFAULT_GROUP_ID) ? DEFAULT_GROUP_ID : [...groupIds][0] ?? DEFAULT_GROUP_ID;
+}
+
+/** 归一化模型引用：优先 modelRef，其次 legacy defaultModel/providerId 组合，最后默认助手模型 */
+function sanitizeAssistantModelRef(
+  source: Partial<AssistantProfile> & { defaultModel?: string; providerId?: string },
+  settings: ChatBuddySettings
+): string {
+  if (typeof source.modelRef === 'string' && parseModelRef(source.modelRef)) {
+    return source.modelRef.trim();
+  }
+  const legacyModelId = normalizeModelId(source.defaultModel);
+  const legacyProviderId =
+    typeof source.providerId === 'string' && source.providerId.trim()
+      ? source.providerId.trim()
+      : settings.defaultModels.assistant?.providerId ?? settings.providers[0]?.id ?? '';
+  if (legacyModelId && legacyProviderId) {
+    return createModelRef(legacyProviderId, legacyModelId);
+  }
+  return getDefaultAssistantModelRef(settings);
+}
+
+/** 归一化 MCP 服务器 ID 列表：去空、去重、过滤不存在的 server */
+function sanitizeEnabledMcpServerIds(raw: unknown, settings: ChatBuddySettings): string[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  return raw
+    .map((item) => (typeof item === 'string' ? item.trim() : ''))
+    .filter((item, index, array) => item.length > 0 && array.indexOf(item) === index)
+    .filter((item) => settings.mcp.servers.some((server) => server.id === item));
+}
+
+/** 归一化故障转移模型引用列表：去空、校验格式、去重 */
+function sanitizeFailoverModelRefs(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) {
+    return undefined;
+  }
+  return raw
+    .map((item) => (typeof item === 'string' ? item.trim() : ''))
+    .filter((item) => item.length > 0 && parseModelRef(item))
+    .filter((item, index, array) => array.indexOf(item) === index);
+}
+
 export function sanitizeAssistant(
   raw: unknown,
   settings: ChatBuddySettings,
@@ -420,49 +477,25 @@ export function sanitizeAssistant(
   }
 
   const source = raw as Partial<AssistantProfile> & { defaultModel?: string; bindProvider?: boolean; providerId?: string };
-  const id = typeof source.id === 'string' && source.id.trim() ? source.id.trim() : createId('assistant');
   const isDeleted = source.isDeleted === true;
-  const defaultGroupId = groupIds.has(DEFAULT_GROUP_ID) ? DEFAULT_GROUP_ID : [...groupIds][0] ?? DEFAULT_GROUP_ID;
-  const normalizedGroupId = isDeleted
-    ? DELETED_GROUP_ID
-    : typeof source.groupId === 'string' && groupIds.has(source.groupId)
-      ? source.groupId
-      : defaultGroupId;
-  const legacyModelId = normalizeModelId(source.defaultModel);
-  const legacyProviderId =
-    typeof source.providerId === 'string' && source.providerId.trim()
-      ? source.providerId.trim()
-      : settings.defaultModels.assistant?.providerId ?? settings.providers[0]?.id ?? '';
-  const currentModelRef =
-    typeof source.modelRef === 'string' && parseModelRef(source.modelRef)
-      ? source.modelRef.trim()
-      : legacyModelId && legacyProviderId
-        ? createModelRef(legacyProviderId, legacyModelId)
-        : getDefaultAssistantModelRef(settings);
-  const enabledMcpServerIds = Array.isArray(source.enabledMcpServerIds)
-    ? source.enabledMcpServerIds
-        .map((item) => (typeof item === 'string' ? item.trim() : ''))
-        .filter((item, index, array) => item.length > 0 && array.indexOf(item) === index)
-        .filter((item) => settings.mcp.servers.some((server) => server.id === item))
-    : [];
   const defaultAssistantName = resolveDefaultAssistantName(settings.locale);
 
   return {
-    id,
+    id: typeof source.id === 'string' && source.id.trim() ? source.id.trim() : createId('assistant'),
     name: sanitizeAssistantName(typeof source.name === 'string' ? source.name : '') || defaultAssistantName,
     note: sanitizeAssistantName(typeof source.note === 'string' ? source.note : ''),
     avatar:
       typeof source.avatar === 'string' && /^[a-z0-9-]+$/i.test(source.avatar.trim())
         ? source.avatar.trim()
         : undefined,
-    groupId: normalizedGroupId,
+    groupId: sanitizeAssistantGroupId(source, isDeleted, groupIds),
     systemPrompt:
       typeof source.systemPrompt === 'string' && source.systemPrompt.trim()
         ? source.systemPrompt
         : DEFAULT_ASSISTANT_SYSTEM_PROMPT,
     greeting: typeof source.greeting === 'string' ? source.greeting : '',
     questionPrefix: typeof source.questionPrefix === 'string' ? source.questionPrefix : '',
-    modelRef: currentModelRef,
+    modelRef: sanitizeAssistantModelRef(source, settings),
     temperature: clamp(source.temperature ?? settings.temperature, 0, 2, settings.temperature),
     topP: clamp(source.topP ?? settings.topP, 0, 1, settings.topP),
     maxTokens: clamp(source.maxTokens ?? 0, 0, PROVIDER_LIMITS.MAX_TOKENS, 0),
@@ -470,8 +503,15 @@ export function sanitizeAssistant(
     presencePenalty: clamp(source.presencePenalty ?? settings.presencePenalty, -2, 2, settings.presencePenalty),
     frequencyPenalty: clamp(source.frequencyPenalty ?? settings.frequencyPenalty, -2, 2, settings.frequencyPenalty),
     streaming: typeof source.streaming === 'boolean' ? source.streaming : settings.streamingDefault,
-    enabledMcpServerIds,
-    pinned: isDeleted ? false : source.pinned === true,
+    failoverStreaming: typeof source.failoverStreaming === 'boolean' ? source.failoverStreaming : true,
+    enabledMcpServerIds: sanitizeEnabledMcpServerIds(source.enabledMcpServerIds, settings),
+    // sortOrder：优先使用源数据中的值；否则按 createdAt 作为稳定回退（最后兜底为当前时间戳）
+    sortOrder:
+      typeof source.sortOrder === 'number' && Number.isFinite(source.sortOrder)
+        ? source.sortOrder
+        : typeof source.createdAt === 'number' && Number.isFinite(source.createdAt)
+          ? source.createdAt
+          : timestamp,
     isDeleted,
     deletedAt: typeof source.deletedAt === 'number' ? source.deletedAt : undefined,
     originalGroupId:
@@ -486,22 +526,7 @@ export function sanitizeAssistant(
         : typeof source.updatedAt === 'number'
           ? source.updatedAt
           : timestamp,
-    overrides: source.overrides,
-    failoverModelRefs: Array.isArray(source.failoverModelRefs)
-      ? source.failoverModelRefs
-          .map((item) => (typeof item === 'string' ? item.trim() : ''))
-          .filter((item) => item.length > 0 && parseModelRef(item))
-          .filter((item, index, array) => array.indexOf(item) === index)
-      : undefined,
-    // 以下字段在 sanitizeAssistant 中必须保留，否则导入/迁移时数据丢失
-    topK: typeof source.topK === 'number' ? clamp(source.topK, 1, 100, 1) : undefined,
-    stopSequences: Array.isArray(source.stopSequences)
-      ? source.stopSequences.filter((s): s is string => typeof s === 'string' && s.length > 0)
-      : undefined,
-    seed: typeof source.seed === 'number' ? source.seed : undefined,
-    responseFormat: source.responseFormat ?? undefined,
-    toolChoice: source.toolChoice ?? undefined,
-    geminiSafetyLevel: source.geminiSafetyLevel ?? undefined
+    failoverModelRefs: sanitizeFailoverModelRefs(source.failoverModelRefs)
   };
 }
 

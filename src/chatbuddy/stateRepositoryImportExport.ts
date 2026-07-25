@@ -139,13 +139,13 @@ export function mergePersistedState(
   };
 }
 
-export function normalizeLocalizedDefaultTitles(
+export async function normalizeLocalizedDefaultTitles(
   storage: ChatStorage,
   localeSetting: ChatBuddyLocaleSetting | undefined
-): boolean {
+): Promise<boolean> {
   let changed = false;
   const untitledSessionTitle = resolveUntitledSessionTitle(localeSetting);
-  const sessions = storage.listAllSessions();
+  const sessions = await storage.listAllSessions();
   for (const session of sessions) {
     if (session.titleSource !== 'default') {
       continue;
@@ -162,13 +162,13 @@ export function normalizeLocalizedDefaultTitles(
   return changed;
 }
 
-export function normalizeTitleSourceConsistency(
+export async function normalizeTitleSourceConsistency(
   storage: ChatStorage,
   localeSetting: ChatBuddyLocaleSetting | undefined
-): boolean {
+): Promise<boolean> {
   let changed = false;
   const untitledSessionTitle = resolveUntitledSessionTitle(localeSetting);
-  const sessions = storage.listAllSessions();
+  const sessions = await storage.listAllSessions();
   for (const session of sessions) {
     if (session.titleSource === 'default') {
       continue;

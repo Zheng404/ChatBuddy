@@ -23,7 +23,6 @@ export function cloneAssistant(assistant: AssistantProfile): AssistantProfile {
   return {
     ...assistant,
     enabledMcpServerIds: [...assistant.enabledMcpServerIds],
-    overrides: assistant.overrides ? { ...assistant.overrides } : undefined,
     failoverModelRefs: assistant.failoverModelRefs ? [...assistant.failoverModelRefs] : undefined
   };
 }

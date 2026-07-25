@@ -32,10 +32,21 @@ type AssistantServiceContext = {
   setSelectedAssistantId: (id: string | undefined) => void;
   getSelectedSessionIds: () => Record<string, string>;
   setSelectedSessionIds: (ids: Record<string, string>) => void;
-  /** 记录已删除的实体 ID，防止 persist/reload 合并时从磁盘复活 */
-  trackDeletedAssistant?: (id: string) => void;
-  trackDeletedGroup?: (id: string) => void;
 };
+
+/**
+ * 计算新助手的 sortOrder：取当前所有助手（含已删除，避免与回收站中的助手冲突）
+ * 中最大的 sortOrder + 1；无助手时回退 0。
+ */
+function computeNextSortOrder(assistants: AssistantProfile[]): number {
+  let max = -1;
+  for (const a of assistants) {
+    if (typeof a.sortOrder === 'number' && a.sortOrder > max) {
+      max = a.sortOrder;
+    }
+  }
+  return max + 1;
+}
 
 export class AssistantStateService {
   constructor(private readonly context: AssistantServiceContext) {}
@@ -106,7 +117,6 @@ export class AssistantStateService {
         assistant.originalGroupId = DEFAULT_GROUP_ID;
       }
     }
-    this.context.trackDeletedGroup?.(groupId);
     this.context.bumpVersion();
     this.context.persistLater();
     return true;
@@ -139,8 +149,10 @@ export class AssistantStateService {
       presencePenalty: settings.presencePenalty,
       frequencyPenalty: settings.frequencyPenalty,
       streaming: settings.streamingDefault,
+      failoverStreaming: true,
       enabledMcpServerIds: [],
-      pinned: false,
+      // 新助手放在活跃列表末尾：取当前活跃助手最大 sortOrder + 1（无助手时回退 0）
+      sortOrder: computeNextSortOrder(state.assistants),
       isDeleted: false,
       createdAt: timestamp,
       updatedAt: timestamp,
@@ -209,32 +221,14 @@ export class AssistantStateService {
     if (typeof patch.streaming === 'boolean') {
       assistant.streaming = patch.streaming;
     }
+    if (typeof patch.failoverStreaming === 'boolean') {
+      assistant.failoverStreaming = patch.failoverStreaming;
+    }
     if (Array.isArray(patch.enabledMcpServerIds)) {
       const validIds = new Set(state.settings.mcp.servers.map((server) => server.id));
       assistant.enabledMcpServerIds = patch.enabledMcpServerIds
         .map((item) => item.trim())
         .filter((item, index, array) => item.length > 0 && array.indexOf(item) === index && validIds.has(item));
-    }
-    if (patch.overrides !== undefined) {
-      assistant.overrides = patch.overrides;
-    }
-    if (patch.stopSequences !== undefined) {
-      assistant.stopSequences = patch.stopSequences.length > 0 ? patch.stopSequences : undefined;
-    }
-    if (patch.seed !== undefined) {
-      assistant.seed = patch.seed;
-    }
-    if (patch.responseFormat !== undefined) {
-      assistant.responseFormat = patch.responseFormat;
-    }
-    if (patch.toolChoice !== undefined) {
-      assistant.toolChoice = patch.toolChoice;
-    }
-    if (patch.geminiSafetyLevel !== undefined) {
-      assistant.geminiSafetyLevel = patch.geminiSafetyLevel;
-    }
-    if (typeof patch.topK === 'number') {
-      assistant.topK = clamp(patch.topK, 0, 1000, assistant.topK ?? 0);
     }
     if (patch.failoverModelRefs !== undefined) {
       assistant.failoverModelRefs = patch.failoverModelRefs.length > 0 ? [...patch.failoverModelRefs] : undefined;
@@ -245,17 +239,95 @@ export class AssistantStateService {
     return cloneAssistant(assistant);
   }
 
-  public toggleAssistantPinned(assistantId: string): AssistantProfile | undefined {
-    const state = this.context.getState();
-    const assistant = state.assistants.find((item) => item.id === assistantId);
-    if (!assistant || assistant.isDeleted) {
-      return undefined;
+  /**
+   * 根据前端给出的顺序重新分配活跃助手的 sortOrder，可同时跨分组移动助手。
+   *
+   * 校验规则（全部规则在修改状态前一次性验证，失败即抛错并保持状态不变）：
+   * - orderedIds 必须覆盖所有活跃（未删除）助手，且仅包含活跃助手
+   * - orderedIds 中不允许重复 ID、未知 ID、回收站中的 ID
+   * - groupChanges 中每个 assistantId 必须是活跃助手（已删除助手不可移动）
+   * - groupChanges 中每个目标 groupId 必须是可写分组（存在且非回收站）
+   *
+   * 应用顺序：先应用 groupChanges，再按 orderedIds 重新分配 sortOrder。
+   * 已删除助手的 sortOrder 与 groupId 保持不变（不影响回收站展示）。
+   *
+   * @param orderedIds 所有活跃助手的 ID 按目标顺序排列
+   * @param groupChanges 可选的 { [assistantId]: targetGroupId } 映射，用于跨分组拖拽
+   */
+  public reorderAssistants(orderedIds: string[], groupChanges?: Record<string, string>): void {
+    if (!Array.isArray(orderedIds)) {
+      throw new Error('reorderAssistants: orderedIds must be an array');
     }
-    assistant.pinned = !assistant.pinned;
-    assistant.updatedAt = nowTs();
+    const state = this.context.getState();
+    const activeAssistants = state.assistants.filter((a) => !a.isDeleted);
+    const activeIdSet = new Set(activeAssistants.map((a) => a.id));
+    if (orderedIds.length !== activeIdSet.size) {
+      throw new Error(`reorderAssistants: expected ${activeIdSet.size} ids, got ${orderedIds.length}`);
+    }
+    const seen = new Set<string>();
+    for (const id of orderedIds) {
+      if (typeof id !== 'string' || !id) {
+        throw new Error('reorderAssistants: orderedIds contains a non-string or empty entry');
+      }
+      if (seen.has(id)) {
+        throw new Error(`reorderAssistants: duplicate id ${id}`);
+      }
+      if (!activeIdSet.has(id)) {
+        throw new Error(`reorderAssistants: id ${id} is not an active assistant`);
+      }
+      seen.add(id);
+    }
+
+    // 校验 groupChanges（所有规则先验证，确保失败时状态完全不变）
+    let normalizedGroupChanges: Array<{ assistantId: string; targetGroupId: string }> = [];
+    if (groupChanges && typeof groupChanges === 'object') {
+      normalizedGroupChanges = [];
+      for (const [assistantId, targetGroupId] of Object.entries(groupChanges)) {
+        if (typeof assistantId !== 'string' || !assistantId) {
+          throw new Error('reorderAssistants: groupChanges contains an invalid assistantId key');
+        }
+        if (typeof targetGroupId !== 'string' || !targetGroupId) {
+          throw new Error(`reorderAssistants: groupChanges target groupId for ${assistantId} must be a non-empty string`);
+        }
+        if (!activeIdSet.has(assistantId)) {
+          throw new Error(`reorderAssistants: groupChanges references deleted or unknown assistant ${assistantId}`);
+        }
+        if (!this.context.isWritableGroup(targetGroupId)) {
+          throw new Error(`reorderAssistants: groupChanges target group ${targetGroupId} does not exist or is not writable`);
+        }
+        normalizedGroupChanges.push({ assistantId, targetGroupId });
+      }
+    }
+
+    const orderById = new Map<string, number>();
+    orderedIds.forEach((id, index) => orderById.set(id, index));
+    const timestamp = nowTs();
+
+    // 1) 先应用跨分组移动
+    if (normalizedGroupChanges.length > 0) {
+      const changeById = new Map(normalizedGroupChanges.map((c) => [c.assistantId, c.targetGroupId]));
+      for (const assistant of state.assistants) {
+        if (!activeIdSet.has(assistant.id)) {
+          continue;
+        }
+        const targetGroupId = changeById.get(assistant.id);
+        if (targetGroupId !== undefined && assistant.groupId !== targetGroupId) {
+          assistant.groupId = targetGroupId;
+          assistant.updatedAt = timestamp;
+        }
+      }
+    }
+
+    // 2) 再按 orderedIds 重新分配 sortOrder
+    for (const assistant of state.assistants) {
+      if (!activeIdSet.has(assistant.id)) {
+        continue;
+      }
+      assistant.sortOrder = orderById.get(assistant.id) ?? assistant.sortOrder;
+      assistant.updatedAt = timestamp;
+    }
     this.context.bumpVersion();
     this.context.persistLater();
-    return cloneAssistant(assistant);
   }
 
   public softDeleteAssistant(assistantId: string): AssistantProfile | undefined {
@@ -268,7 +340,6 @@ export class AssistantStateService {
     assistant.groupId = DELETED_GROUP_ID;
     assistant.isDeleted = true;
     assistant.deletedAt = nowTs();
-    assistant.pinned = false;
     assistant.updatedAt = nowTs();
     // 软删除后保持选中状态（由调用方决定是否切换）
     // selectedAssistantId 保持不变
@@ -315,7 +386,6 @@ export class AssistantStateService {
       const next = state.assistants.find((assistant) => !assistant.isDeleted) ?? state.assistants[0];
       this.context.setSelectedAssistantId(next?.id);
     }
-    this.context.trackDeletedAssistant?.(assistantId);
     this.context.bumpVersion();
     this.context.persistLater();
     return true;
@@ -341,9 +411,6 @@ export class AssistantStateService {
     if (!currentSelectedId || deletedSet.has(currentSelectedId)) {
       const next = state.assistants.find((assistant) => !assistant.isDeleted) ?? state.assistants[0];
       this.context.setSelectedAssistantId(next?.id);
-    }
-    for (const assistantId of deletedAssistantIds) {
-      this.context.trackDeletedAssistant?.(assistantId);
     }
     this.context.bumpVersion();
     this.context.persistLater();

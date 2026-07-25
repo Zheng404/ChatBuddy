@@ -125,7 +125,10 @@ export class StatePersistenceService {
       this.persistScheduled = false;
       if (this.persistDirty) {
         this.persistDirty = false;
-        void this.persist();
+        void this.persist().catch((err) => {
+          // queuePersist 内部已记录错误并通知用户，此处仅兜底，避免 fire-and-forget 产生未处理 rejection
+          error('Persist re-trigger after dirty flag failed:', err);
+        });
       }
     }
   }

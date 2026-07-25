@@ -25,13 +25,6 @@ export interface SessionTempParams {
   frequencyPenalty?: number;
 }
 
-export interface AssistantOverrides {
-  apiKey?: string;
-  baseUrl?: string;
-  model?: string;
-  temperature?: number;
-}
-
 export interface McpKeyValueEntry {
   key: string;
   value: string;
@@ -130,6 +123,7 @@ export interface AssistantTemplate {
   frequencyPenalty: number;
   enabledMcpServerIds: string[];
   streaming: boolean;
+  failoverStreaming?: boolean;
   createdAt: number;
   updatedAt: number;
 }
@@ -172,20 +166,16 @@ export interface AssistantProfile {
   presencePenalty: number;
   frequencyPenalty: number;
   streaming: boolean;
+  failoverStreaming?: boolean;
   enabledMcpServerIds: string[];
-  pinned: boolean;
+  /** 手动排序权重，数值越小越靠前（同组内按 sortOrder 升序展示）。 */
+  sortOrder: number;
   isDeleted: boolean;
   deletedAt?: number;
   originalGroupId?: string;
   createdAt: number;
   updatedAt: number;
   lastInteractedAt: number;
-  overrides?: AssistantOverrides;
-  stopSequences?: string[];
-  seed?: number;
-  responseFormat?: ProviderResponseFormat;
-  toolChoice?: ProviderToolChoice;
-  geminiSafetyLevel?: GeminiSafetyLevel;
   failoverModelRefs?: string[];
 }
 
@@ -329,11 +319,7 @@ export interface ProviderConfig {
   presencePenalty: number;
   frequencyPenalty: number;
   timeoutMs: number;
-  stopSequences?: string[];
-  seed?: number;
-  responseFormat?: ProviderResponseFormat;
-  toolChoice?: ProviderToolChoice;
-  geminiSafetyLevel?: GeminiSafetyLevel;
+  streaming?: boolean;
 }
 
 export type GeminiSafetyLevel = 'default' | 'none' | 'low' | 'medium' | 'high';

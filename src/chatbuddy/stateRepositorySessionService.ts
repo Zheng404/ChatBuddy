@@ -53,7 +53,7 @@ export class SessionStateService {
     return this.context.storage.getLatestSessionSummary(assistantId);
   }
 
-  public getSelectedSession(assistantId?: string): ChatSessionDetail | undefined {
+  public async getSelectedSession(assistantId?: string): Promise<ChatSessionDetail | undefined> {
     if (!this.context.storageReady()) {
       return undefined;
     }
@@ -64,7 +64,7 @@ export class SessionStateService {
     const selectedSessionIds = this.context.getSelectedSessionIds();
     const selectedSessionId = selectedSessionIds[targetAssistantId];
     if (selectedSessionId) {
-      const selected = this.context.storage.getSessionDetail(targetAssistantId, selectedSessionId);
+      const selected = await this.context.storage.getSessionDetail(targetAssistantId, selectedSessionId);
       if (selected) {
         return cloneSession(selected);
       }
@@ -73,7 +73,7 @@ export class SessionStateService {
     if (!latest) {
       return undefined;
     }
-    const detail = this.context.storage.getSessionDetail(targetAssistantId, latest.id);
+    const detail = await this.context.storage.getSessionDetail(targetAssistantId, latest.id);
     return detail ? cloneSession(detail) : undefined;
   }
 
@@ -93,11 +93,11 @@ export class SessionStateService {
     return this.getLatestSessionForAssistantRaw(targetAssistantId)?.id;
   }
 
-  public getSessionById(sessionId: string): ChatSessionDetail | undefined {
+  public async getSessionById(sessionId: string): Promise<ChatSessionDetail | undefined> {
     if (!this.context.storageReady()) {
       return undefined;
     }
-    const session = this.context.storage.getSessionDetailById(sessionId);
+    const session = await this.context.storage.getSessionDetailById(sessionId);
     return session ? cloneSession(session) : undefined;
   }
 
@@ -113,7 +113,7 @@ export class SessionStateService {
       throw new Error(resolveLocaleString(locale, '已删除助手无法创建会话', 'Cannot create session for deleted assistant'));
     }
     const timestamp = nowTs();
-    const greeting = assistant.greeting.trim();
+    const greeting = assistant.greeting?.trim() ?? '';
     const session: ChatSession = {
       id: createId('session'),
       assistantId,
@@ -159,7 +159,7 @@ export class SessionStateService {
     this.context.persistLater();
   }
 
-  public renameSession(assistantId: string, sessionId: string, title: string): void {
+  public async renameSession(assistantId: string, sessionId: string, title: string): Promise<void> {
     if (!this.context.storageReady()) {
       return;
     }
@@ -167,7 +167,7 @@ export class SessionStateService {
     if (!normalized) {
       return;
     }
-    const session = this.getSessionById(sessionId);
+    const session = await this.getSessionById(sessionId);
     if (!session || session.assistantId !== assistantId) {
       return;
     }
@@ -181,7 +181,7 @@ export class SessionStateService {
     this.context.persistLater();
   }
 
-  public generateSessionTitle(assistantId: string, sessionId: string, title: string): void {
+  public async generateSessionTitle(assistantId: string, sessionId: string, title: string): Promise<void> {
     if (!this.context.storageReady()) {
       return;
     }
@@ -189,7 +189,7 @@ export class SessionStateService {
     if (!normalized) {
       return;
     }
-    const session = this.getSessionById(sessionId);
+    const session = await this.getSessionById(sessionId);
     if (!session || session.assistantId !== assistantId || session.titleSource !== 'default') {
       return;
     }
@@ -241,10 +241,10 @@ export class SessionStateService {
     return removed;
   }
 
-  public appendMessage(assistantId: string, sessionId: string, message: ChatMessage): ChatSessionDetail {
+  public async appendMessage(assistantId: string, sessionId: string, message: ChatMessage): Promise<ChatSessionDetail> {
     this.context.ensureStorageReady();
     const updatedAt = nowTs();
-    const changed = this.context.storage.appendMessage(assistantId, sessionId, message, updatedAt, true);
+    const changed = await this.context.storage.appendMessage(assistantId, sessionId, message, updatedAt, true);
     if (!changed) {
       throw new Error('Session not found');
     }
@@ -254,22 +254,22 @@ export class SessionStateService {
     this.context.markAssistantInteracted(assistantId, false);
     this.context.bumpVersion();
     this.context.persistLater();
-    const next = this.getSelectedSession(assistantId);
+    const next = await this.getSelectedSession(assistantId);
     if (!next || next.id !== sessionId) {
       throw new Error('Session not found');
     }
     return cloneSession(next);
   }
 
-  public updateLastAssistantMessage(
+  public async updateLastAssistantMessage(
     assistantId: string,
     sessionId: string,
     updater: (current: ChatMessage | undefined) => ChatMessage,
     persist = true
-  ): ChatSessionDetail {
+  ): Promise<ChatSessionDetail> {
     this.context.ensureStorageReady();
     const updatedAt = nowTs();
-    const changed = this.context.storage.updateLastAssistantMessage(assistantId, sessionId, updater, updatedAt, persist);
+    const changed = await this.context.storage.updateLastAssistantMessage(assistantId, sessionId, updater, updatedAt, persist);
     if (!changed) {
       throw new Error('Session not found');
     }
@@ -281,19 +281,19 @@ export class SessionStateService {
       this.context.bumpVersion();
       this.context.persistLater();
     }
-    const next = this.getSelectedSession(assistantId);
+    const next = await this.getSelectedSession(assistantId);
     if (!next || next.id !== sessionId) {
       throw new Error('Session not found');
     }
     return cloneSession(next);
   }
 
-  public truncateSessionMessages(assistantId: string, sessionId: string, keepCount: number): ChatSessionDetail | undefined {
+  public async truncateSessionMessages(assistantId: string, sessionId: string, keepCount: number): Promise<ChatSessionDetail | undefined> {
     if (!Number.isFinite(keepCount) || keepCount < 0 || !this.context.storageReady()) {
       return undefined;
     }
     const updatedAt = nowTs();
-    const changed = this.context.storage.truncateMessages(assistantId, sessionId, Math.floor(keepCount), updatedAt, true);
+    const changed = await this.context.storage.truncateMessages(assistantId, sessionId, Math.floor(keepCount), updatedAt, true);
     if (!changed) {
       return undefined;
     }
@@ -303,18 +303,18 @@ export class SessionStateService {
     this.context.markAssistantInteracted(assistantId, false);
     this.context.bumpVersion();
     this.context.persistLater();
-    const next = this.getSelectedSession(assistantId);
+    const next = await this.getSelectedSession(assistantId);
     return next && next.id === sessionId ? cloneSession(next) : undefined;
   }
 
-  public deleteMessage(assistantId: string, sessionId: string, messageId: string): ChatSessionDetail | undefined {
+  public async deleteMessage(assistantId: string, sessionId: string, messageId: string): Promise<ChatSessionDetail | undefined> {
     if (!this.context.storageReady()) {
       return undefined;
     }
     const updatedAt = nowTs();
-    const changed = this.context.storage.deleteMessage(assistantId, sessionId, messageId, updatedAt, true);
+    const changed = await this.context.storage.deleteMessage(assistantId, sessionId, messageId, updatedAt, true);
     if (!changed) {
-      const current = this.getSelectedSession(assistantId);
+      const current = await this.getSelectedSession(assistantId);
       return current && current.id === sessionId ? cloneSession(current) : undefined;
     }
     const selectedSessionIds = this.context.getSelectedSessionIds();
@@ -323,53 +323,59 @@ export class SessionStateService {
     this.context.markAssistantInteracted(assistantId, false);
     this.context.bumpVersion();
     this.context.persistLater();
-    const next = this.getSelectedSession(assistantId);
+    const next = await this.getSelectedSession(assistantId);
     return next && next.id === sessionId ? cloneSession(next) : undefined;
   }
 
-  public editMessageAndTruncateAfter(assistantId: string, sessionId: string, messageId: string, newContent: string): ChatSessionDetail | undefined {
+  public async editMessageAndTruncateAfter(assistantId: string, sessionId: string, messageId: string, newContent: string): Promise<ChatSessionDetail | undefined> {
     if (!this.context.storageReady()) {
       return undefined;
     }
     const updatedAt = nowTs();
-    const updateOk = this.context.storage.updateMessage(assistantId, sessionId, messageId, newContent, updatedAt, true);
+    const updateOk = await this.context.storage.updateMessage(assistantId, sessionId, messageId, newContent, updatedAt, true);
     if (!updateOk) {
       return undefined;
     }
-    this.context.storage.truncateMessagesAfter(assistantId, sessionId, messageId, updatedAt, true);
-    const current = this.getSelectedSession(assistantId);
+    await this.context.storage.truncateMessagesAfter(assistantId, sessionId, messageId, updatedAt, true);
+    this.context.markAssistantInteracted(assistantId, false);
+    this.context.bumpVersion();
+    this.context.persistLater();
+    const current = await this.getSelectedSession(assistantId);
     if (current && current.id === sessionId) {
       return cloneSession(current);
     }
     return undefined;
   }
 
-  public editMessage(assistantId: string, sessionId: string, messageId: string, newContent: string): ChatSessionDetail | undefined {
+  public async editMessage(assistantId: string, sessionId: string, messageId: string, newContent: string): Promise<ChatSessionDetail | undefined> {
     if (!this.context.storageReady()) {
       return undefined;
     }
     const updatedAt = nowTs();
-    const changed = this.context.storage.updateMessage(assistantId, sessionId, messageId, newContent, updatedAt, true);
+    const changed = await this.context.storage.updateMessage(assistantId, sessionId, messageId, newContent, updatedAt, true);
     if (!changed) {
       return undefined;
     }
-    const current = this.getSelectedSession(assistantId);
+    this.context.markAssistantInteracted(assistantId, false);
+    this.context.bumpVersion();
+    this.context.persistLater();
+    const current = await this.getSelectedSession(assistantId);
     if (current && current.id === sessionId) {
       return cloneSession(current);
     }
     return undefined;
   }
 
-  public clearSessionMessages(assistantId: string, sessionId: string): ChatSessionDetail | undefined {
+  public async clearSessionMessages(assistantId: string, sessionId: string): Promise<ChatSessionDetail | undefined> {
     if (!this.context.storageReady()) {
       return undefined;
     }
     const updatedAt = nowTs();
-    const changed = this.context.storage.clearSessionMessages(assistantId, sessionId, updatedAt, true);
+    const changed = await this.context.storage.clearSessionMessages(assistantId, sessionId, updatedAt, true);
     if (!changed) {
       return undefined;
     }
-    const current = this.getSelectedSession(assistantId);
+    const current = await this.getSelectedSession(assistantId);
     if (current && current.id === sessionId) {
       return cloneSession(current);
     }
