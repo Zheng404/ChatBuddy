@@ -8,13 +8,12 @@
  * - main 模式：顶部搜索框（一次性创建，跨渲染保留）+ 分组树列表
  * - recycle 模式：无搜索框，平铺已删除助手，不足 minRecycleRows 时补 spacer
  *
- * 右键菜单项与原 TreeView package.json 的 when 子句 1:1 对齐：
- * - active 助手：pin / edit / delete(soft)
- * - pinned 助手：unpin / edit / delete(soft)
- * - deleted 助手：restore / hardDelete
- * - default 分组：rename（系统分组不可删除）
- * - custom 分组：rename / delete
- *
+   * 右键菜单项与原 TreeView package.json 的 when 子句 1:1 对齐：
+   * - active 助手：edit / export / delete(soft)
+   * - deleted 助手：restore / hardDelete
+   * - default 分组：rename（系统分组不可删除）
+   * - custom 分组：rename / delete
+   *
  * 安全约束（符合 AGENTS.md WebView 规范）：
  * - 禁止 innerHTML / eval，DOM 全部用 createElement，文本用 textContent
  * - 命令参数通过闭包 capture，不在 DOM 上以 JSON 存储敏感数据
@@ -35,6 +34,13 @@ export function getAssistantsScript(): string {
   var listEl = null;
   // 最近一次 state，供右键菜单查找节点详情
   var lastState = null;
+  // 拖拽状态：当前被拖动的助手 id 与所属分组 id
+  var dragState = null;
+  var dragListenersAttached = false;
+  var DRAGGING_CLASS = 'dragging';
+  var DROP_BEFORE_CLASS = 'drop-before';
+  var DROP_AFTER_CLASS = 'drop-after';
+  var DROP_INTO_CLASS = 'drop-into';
 
   /** 从 lastState 中按 id 查找助手 */
   function findAssistant(id) {
@@ -52,6 +58,196 @@ export function getAssistantsScript(): string {
       if (lastState.groups[i].id === id) { return lastState.groups[i]; }
     }
     return null;
+  }
+
+  /**
+   * 返回最近的投放目标（助手行或分组行）。
+   * 返回 { kind:'item'|'group', el, id, groupId? }。
+   */
+  function closestDropTarget(el) {
+    while (el && el !== listEl && el !== document.body) {
+      if (el.classList && el.dataset) {
+        if (el.classList.contains('tree-item') && el.dataset.nodeKind === 'item') {
+          return { kind: 'item', el: el, id: el.dataset.itemId, groupId: el.dataset.groupId };
+        }
+        if (el.classList.contains('tree-group') && el.dataset.nodeKind === 'group') {
+          return { kind: 'group', el: el, id: el.dataset.groupId };
+        }
+      }
+      el = el.parentNode;
+    }
+    return null;
+  }
+
+  /** 判断目标分组是否有效（非回收站/已删除） */
+  function isValidDropGroup(groupId) {
+    var g = findGroup(groupId);
+    return g && g.kind !== 'deleted';
+  }
+
+  /** 清除所有投放指示器（助手行 + 分组行） */
+  function clearDropIndicators() {
+    if (!listEl) { return; }
+    var items = listEl.querySelectorAll('.tree-item');
+    for (var i = 0; i < items.length; i++) {
+      items[i].classList.remove(DROP_BEFORE_CLASS, DROP_AFTER_CLASS);
+    }
+    var groups = listEl.querySelectorAll('.tree-group');
+    for (var j = 0; j < groups.length; j++) {
+      groups[j].classList.remove(DROP_INTO_CLASS);
+    }
+  }
+
+  /** 判断助手是否可拖动（仅 main 模式、非搜索、非删除） */
+  function isDraggableAssistant(a) {
+    if (!a || !lastState) { return false; }
+    if (lastState.mode !== 'main') { return false; }
+    if (lastState.searchKeyword) { return false; }
+    if (a.contextValue === 'chatbuddy.assistant.deleted') { return false; }
+    return true;
+  }
+
+  /** 计算新的助手 ID 顺序 */
+  function reorderAssistantIds(dragId, targetId, before) {
+    if (!lastState || !lastState.assistants) { return null; }
+    var ids = [];
+    for (var i = 0; i < lastState.assistants.length; i++) { ids.push(lastState.assistants[i].id); }
+    var dragIdx = ids.indexOf(dragId);
+    var targetIdx = ids.indexOf(targetId);
+    if (dragIdx < 0 || targetIdx < 0 || dragId === targetId) { return null; }
+    ids.splice(dragIdx, 1);
+    // 移除被拖动项后，若其原本在目标之前，目标索引会左移一位
+    var insertIdx = targetIdx;
+    if (dragIdx < targetIdx) { insertIdx = targetIdx - 1; }
+    if (!before) { insertIdx += 1; }
+    ids.splice(insertIdx, 0, dragId);
+    return ids;
+  }
+
+  /** 计算分组标题作为目标时的新助手 ID 顺序（拖到目标分组第一个位置） */
+  function reorderAssistantIdsForGroup(dragId, targetGroupId) {
+    if (!lastState || !lastState.assistants) { return null; }
+    var ids = [];
+    var firstInGroupIdx = -1;
+    for (var i = 0; i < lastState.assistants.length; i++) {
+      var id = lastState.assistants[i].id;
+      ids.push(id);
+      if (firstInGroupIdx < 0 && lastState.assistants[i].groupId === targetGroupId && id !== dragId) {
+        firstInGroupIdx = i;
+      }
+    }
+    var dragIdx = ids.indexOf(dragId);
+    if (dragIdx < 0) { return null; }
+    ids.splice(dragIdx, 1);
+    // 目标分组已有助手：插入到该分组第一个助手之前
+    if (firstInGroupIdx >= 0) {
+      var insertIdx = firstInGroupIdx;
+      if (dragIdx < firstInGroupIdx) { insertIdx = firstInGroupIdx - 1; }
+      ids.splice(insertIdx, 0, dragId);
+    } else {
+      // 空分组：放到最后
+      ids.push(dragId);
+    }
+    return ids;
+  }
+
+  /** 绑定列表容器的拖拽事件（一次性） */
+  function attachDragListeners(container) {
+    if (!container || dragListenersAttached) { return; }
+    dragListenersAttached = true;
+
+    container.addEventListener('dragstart', function (e) {
+      if (!lastState || !listEl) { return; }
+      var target = closestDropTarget(e.target);
+      if (!target || target.kind !== 'item') { return; }
+      var a = findAssistant(target.id);
+      if (!isDraggableAssistant(a)) { return; }
+      dragState = { id: a.id, groupId: a.groupId };
+      e.dataTransfer.setData('text/plain', a.id);
+      e.dataTransfer.effectAllowed = 'move';
+      target.el.classList.add(DRAGGING_CLASS);
+      if (sb.hideContextMenu) { sb.hideContextMenu(); }
+    });
+
+    container.addEventListener('dragover', function (e) {
+      if (!dragState || !listEl) { return; }
+      e.preventDefault();
+      clearDropIndicators();
+      var target = closestDropTarget(e.target);
+      if (!target) { e.dataTransfer.dropEffect = 'none'; return; }
+
+      if (target.kind === 'item') {
+        var a = findAssistant(target.id);
+        if (!a || !isDraggableAssistant(a) || !isValidDropGroup(a.groupId)) {
+          e.dataTransfer.dropEffect = 'none';
+          return;
+        }
+        var rect = target.el.getBoundingClientRect();
+        var before = e.clientY < rect.top + rect.height / 2;
+        target.el.classList.add(before ? DROP_BEFORE_CLASS : DROP_AFTER_CLASS);
+      } else if (target.kind === 'group') {
+        var g = findGroup(target.id);
+        if (!g || !isValidDropGroup(g.id)) {
+          e.dataTransfer.dropEffect = 'none';
+          return;
+        }
+        target.el.classList.add(DROP_INTO_CLASS);
+      }
+      e.dataTransfer.dropEffect = 'move';
+    });
+
+    container.addEventListener('drop', function (e) {
+      if (!dragState || !listEl) { return; }
+      e.preventDefault();
+      e.stopPropagation();
+      var target = closestDropTarget(e.target);
+      if (!target) { clearDropIndicators(); return; }
+
+      var groupChanges = {};
+      var orderedIds = null;
+
+      if (target.kind === 'item') {
+        var a = findAssistant(target.id);
+        if (!a || !isDraggableAssistant(a) || !isValidDropGroup(a.groupId) || a.id === dragState.id) {
+          clearDropIndicators();
+          return;
+        }
+        var before = target.el.classList.contains(DROP_BEFORE_CLASS);
+        if (!before && !target.el.classList.contains(DROP_AFTER_CLASS)) {
+          var rect = target.el.getBoundingClientRect();
+          before = e.clientY < rect.top + rect.height / 2;
+        }
+        orderedIds = reorderAssistantIds(dragState.id, a.id, before);
+        if (a.groupId !== dragState.groupId) { groupChanges[dragState.id] = a.groupId; }
+      } else if (target.kind === 'group') {
+        var g = findGroup(target.id);
+        if (!g || !isValidDropGroup(g.id)) { clearDropIndicators(); return; }
+        orderedIds = reorderAssistantIdsForGroup(dragState.id, g.id);
+        if (g.id !== dragState.groupId) { groupChanges[dragState.id] = g.id; }
+      }
+
+      if (orderedIds) {
+        var msg = { type: 'reorderAssistants', orderedIds: orderedIds };
+        if (Object.keys(groupChanges).length > 0) { msg.groupChanges = groupChanges; }
+        sb.post(msg);
+      }
+      clearDropIndicators();
+    });
+
+    container.addEventListener('dragleave', function (e) {
+      if (e.relatedTarget && listEl && !listEl.contains(e.relatedTarget)) {
+        clearDropIndicators();
+      }
+    });
+
+    container.addEventListener('dragend', function () {
+      clearDropIndicators();
+      if (listEl) {
+        var dragging = listEl.querySelector('.' + DRAGGING_CLASS);
+        if (dragging) { dragging.classList.remove(DRAGGING_CLASS); }
+      }
+      dragState = null;
+    });
   }
 
   /**
@@ -82,25 +278,10 @@ export function getAssistantsScript(): string {
             cancelLabel: s.cancelAction || 'Cancel'
           }
         });
-      } else if (a.contextValue === 'chatbuddy.assistant.pinned') {
-        items.push({ label: s.unpinAssistant || 'Unpin', icon: 'pinned', command: 'chatbuddy.unpinAssistant', args: [a.id] });
-        items.push({ label: s.editAssistant || 'Edit', icon: 'edit', command: 'chatbuddy.editAssistant', args: [a.id] });
-        items.push({ separator: true });
-        items.push({
-          label: s.deleteAssistant || 'Delete',
-          icon: 'trash',
-          command: 'chatbuddy.softDeleteAssistant',
-          args: [a.id],
-          confirm: {
-            message: (s.confirmDeleteAssistant || 'Delete "{name}"?').replace('{name}', a.name || a.id),
-            actionLabel: s.deleteAction || 'Delete',
-            cancelLabel: s.cancelAction || 'Cancel'
-          }
-        });
       } else {
         // active
-        items.push({ label: s.pinAssistant || 'Pin', icon: 'pin', command: 'chatbuddy.pinAssistant', args: [a.id] });
         items.push({ label: s.editAssistant || 'Edit', icon: 'edit', command: 'chatbuddy.editAssistant', args: [a.id] });
+        items.push({ label: s.assistantExportAction || 'Export', icon: 'export', command: 'chatbuddy.exportAssistant', args: [a.id] });
         items.push({ separator: true });
         items.push({
           label: s.deleteAssistant || 'Delete',
@@ -152,6 +333,7 @@ export function getAssistantsScript(): string {
     if (!listEl && root) {
       listEl = sb.createElement('div', { className: 'tree-list', id: 'assistantsList' }, null);
       root.appendChild(listEl);
+      attachDragListeners(listEl);
     }
   }
 
@@ -242,7 +424,7 @@ export function getAssistantsScript(): string {
           btns.push(restoreBtn);
 
           var hardDeleteBtn = sb.createElement('button', {
-            className: 'icon-button icon-button-danger',
+            className: 'icon-button danger',
             title: s.hardDeleteAssistant || 'Delete Permanently',
             'aria-label': s.hardDeleteAssistant || 'Delete Permanently'
           }, null);
@@ -263,33 +445,7 @@ export function getAssistantsScript(): string {
           });
           btns.push(hardDeleteBtn);
         } else {
-          // 活跃/置顶助手：置顶/取消置顶 / 编辑 / 删除
-          if (a.contextValue === 'chatbuddy.assistant.pinned') {
-            var unpinBtn = sb.createElement('button', {
-              className: 'icon-button',
-              title: s.unpinAssistant || 'Unpin',
-              'aria-label': s.unpinAssistant || 'Unpin'
-            }, null);
-            unpinBtn.appendChild(sb.createElement('span', { className: 'codicon codicon-pinned' }, null));
-            unpinBtn.addEventListener('click', function (e) {
-              e.stopPropagation();
-              sb.post({ type: 'invokeCommand', command: 'chatbuddy.unpinAssistant', args: [a.id] });
-            });
-            btns.push(unpinBtn);
-          } else {
-            var pinBtn = sb.createElement('button', {
-              className: 'icon-button',
-              title: s.pinAssistant || 'Pin',
-              'aria-label': s.pinAssistant || 'Pin'
-            }, null);
-            pinBtn.appendChild(sb.createElement('span', { className: 'codicon codicon-pin' }, null));
-            pinBtn.addEventListener('click', function (e) {
-              e.stopPropagation();
-              sb.post({ type: 'invokeCommand', command: 'chatbuddy.pinAssistant', args: [a.id] });
-            });
-            btns.push(pinBtn);
-          }
-
+          // 活跃助手：编辑 / 导出 / 删除
           var editBtn = sb.createElement('button', {
             className: 'icon-button',
             title: s.editAssistant || 'Edit',
@@ -302,8 +458,20 @@ export function getAssistantsScript(): string {
           });
           btns.push(editBtn);
 
+          var exportBtn = sb.createElement('button', {
+            className: 'icon-button',
+            title: s.assistantExportAction || 'Export',
+            'aria-label': s.assistantExportAction || 'Export'
+          }, null);
+          exportBtn.appendChild(sb.createElement('span', { className: 'codicon codicon-export' }, null));
+          exportBtn.addEventListener('click', function (e) {
+            e.stopPropagation();
+            sb.post({ type: 'invokeCommand', command: 'chatbuddy.exportAssistant', args: [a.id] });
+          });
+          btns.push(exportBtn);
+
           var deleteBtn = sb.createElement('button', {
-            className: 'icon-button icon-button-danger',
+            className: 'icon-button danger',
             title: s.deleteAssistant || 'Delete',
             'aria-label': s.deleteAssistant || 'Delete'
           }, null);

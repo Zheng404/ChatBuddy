@@ -20,6 +20,9 @@
  * - showToast(message, tone)  Toast 通知
  * - 文档加载完成后 post({type:'ready'}) 握手
  */
+import { getHtmlEscaperScript } from '../utils/html';
+import { getToastScript } from '../webviewShared';
+
 export function getSharedScript(): string {
   // 注意：以下字符串内的反斜杠需双写（\\n → 输出 \n），避免被 TS 模板字面量转义
   return `// ─── 侧边栏前端公共脚本 ─────────────────────────────────────
@@ -56,22 +59,12 @@ export function getSharedScript(): string {
     return document.getElementById(id);
   }
 
-  /** HTML 转义（仅在构造属性字符串时使用，普通文本请用 textContent） */
-  function escapeHtml(s) {
-    return String(s == null ? '' : s)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#039;');
-  }
+  // HTML 转义函数统一复用 utils/html.ts 的 getHtmlEscaperScript()（消除重复实现）
+  // 提供 escapeHtml/escapeHtmlAttr；普通文本请用 textContent，仅在构造属性字符串时使用
+  ${getHtmlEscaperScript()}
 
-  /** 属性值转义（额外转义换行） */
-  function escapeAttr(s) {
-    return escapeHtml(s)
-      .replace(/\\n/g, '&#10;')
-      .replace(/\\r/g, '&#13;');
-  }
+  /** 属性值转义别名（与聊天/设置 WebView 的 escapeHtmlAttr 同一实现） */
+  var escapeAttr = escapeHtmlAttr;
 
   /**
    * 简易 DOM 构建器，避免 innerHTML。
@@ -150,28 +143,8 @@ export function getSharedScript(): string {
     };
   }
 
-  /** Toast 通知 */
-  var _toastTimers = [];
-  function showToast(message, tone) {
-    tone = tone || 'info';
-    var text = String(message || '').trim();
-    if (!text) { return; }
-    var toastStack = document.getElementById('toastStack');
-    if (!toastStack) { return; }
-    var toast = document.createElement('div');
-    toast.className = 'toast ' + (tone === 'success' || tone === 'error' ? tone : 'info');
-    toast.textContent = text;
-    toastStack.appendChild(toast);
-    while (toastStack.children.length > 4) {
-      toastStack.removeChild(toastStack.firstElementChild);
-    }
-    var timer = window.setTimeout(function() {
-      toast.remove();
-      var idx = _toastTimers.indexOf(timer);
-      if (idx !== -1) { _toastTimers.splice(idx, 1); }
-    }, 3200);
-    _toastTimers.push(timer);
-  }
+  /** Toast 通知（统一复用 webviewShared.ts 的 getToastScript()，消除重复实现） */
+  ${getToastScript()}
 
   // 暴露到全局，供 treeList / 各 view 脚本使用
   window.__sb = {

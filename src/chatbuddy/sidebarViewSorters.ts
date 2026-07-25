@@ -40,14 +40,15 @@ export function compareGroups(a: AssistantGroup, b: AssistantGroup): number {
 /**
  * 比较两个助手的排序顺序。
  *
- * 排序规则：置顶优先，其次按最近交互时间倒序，最后按名称（中文拼音）排序。
+ * 排序规则：按 sortOrder 升序（手动拖拽排序的权重）；
+ * 若 sortOrder 相等，回退到 createdAt 升序（保证稳定顺序），最后按名称兜底。
  */
 export function compareAssistants(a: AssistantProfile, b: AssistantProfile): number {
-  if (a.pinned !== b.pinned) {
-    return a.pinned ? -1 : 1;
+  if (a.sortOrder !== b.sortOrder) {
+    return a.sortOrder - b.sortOrder;
   }
-  if (a.lastInteractedAt !== b.lastInteractedAt) {
-    return b.lastInteractedAt - a.lastInteractedAt;
+  if (a.createdAt !== b.createdAt) {
+    return a.createdAt - b.createdAt;
   }
   return a.name.localeCompare(b.name, 'zh-Hans-CN');
 }
@@ -86,14 +87,11 @@ export function getGroupContextValue(group: AssistantGroup): string {
 }
 
 /**
- * 计算助手的 contextValue，用于区分已删除、置顶与普通活跃助手。
+ * 计算助手的 contextValue，用于区分已删除与活跃助手。
  */
 export function getAssistantContextValue(assistant: AssistantProfile): string {
   if (assistant.isDeleted) {
     return 'chatbuddy.assistant.deleted';
-  }
-  if (assistant.pinned) {
-    return 'chatbuddy.assistant.pinned';
   }
   return 'chatbuddy.assistant.active';
 }

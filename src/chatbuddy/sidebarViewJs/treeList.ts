@@ -72,9 +72,11 @@ export function getTreeListScript(): string {
     // 无任何内容且提供了 emptyText 时，显示空状态提示
     if (renderedCount === 0 && opts.emptyText) {
       var emptyIcon = opts.emptyIcon || 'inbox';
-      var emptyEl = sb.createElement('div', { className: 'sidebar-empty' }, [
-        sb.createElement('span', { className: 'codicon codicon-' + emptyIcon }, null),
-        sb.createElement('span', { className: 'sidebar-empty-text', textContent: opts.emptyText }, null)
+      var emptyEl = sb.createElement('div', { className: 'tree-list-empty' }, [
+        sb.createElement('div', { className: 'empty-state-card with-icon' }, [
+          sb.createElement('span', { className: 'codicon codicon-' + emptyIcon }, null),
+          sb.createElement('p', { className: 'empty-state-body', textContent: opts.emptyText }, null)
+        ])
       ]);
       container.appendChild(emptyEl);
     }
@@ -168,7 +170,8 @@ export function getTreeListScript(): string {
     return sb.createElement('div', {
       className: 'tree-item' + (item.id === selectedId || item.selected ? ' selected' : ''),
       title: item.tooltip || '',
-      dataset: { itemId: item.id, nodeKind: 'item' },
+      draggable: 'true',
+      dataset: { itemId: item.id, nodeKind: 'item', groupId: item.groupId },
       style: { paddingLeft: indentPx + 'px' },
       onClick: clickHandler,
       onContextmenu: ctxHandler

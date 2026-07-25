@@ -22,4 +22,5 @@ export type SidebarInbound =
   | { type: 'invokeCommand'; command: string; args?: unknown[] }
   | { type: 'toggleGroupCollapse'; groupId: string; collapsed: boolean }
   | { type: 'search'; keyword: string }
+  | { type: 'reorderAssistants'; orderedIds: string[]; groupChanges?: Record<string, string> }
   | { type: 'modalResult'; id: string; result: import('./modalTypes').ModalResult };

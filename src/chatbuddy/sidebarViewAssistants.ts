@@ -61,9 +61,10 @@ export interface AssistantsAssistantState {
   note: string;
   avatar: string | undefined;
   groupId: string;
-  pinned: boolean;
+  /** 当前排序权重，用于前端拖拽时定位与回传新顺序 */
+  sortOrder: number;
   isDeleted: boolean;
-  /** 'chatbuddy.assistant.active' | 'chatbuddy.assistant.pinned' | 'chatbuddy.assistant.deleted' */
+  /** 'chatbuddy.assistant.active' | 'chatbuddy.assistant.deleted' */
   contextValue: string;
 }
 
@@ -138,6 +139,16 @@ export class AssistantsSidebarViewProvider extends BaseSidebarViewProvider<Assis
         break;
       case 'search':
         this.searchKeyword = message.keyword.trim().toLowerCase();
+        this.postState(this.buildState());
+        break;
+      case 'reorderAssistants':
+        // 前端拖拽完成后回传新的顺序与可选的跨分组移动，更新 sortOrder/groupId 并触发全量刷新
+        try {
+          this.deps.repository.reorderAssistants(message.orderedIds, message.groupChanges);
+        } catch (err) {
+          // 校验失败（如 ID 不一致、目标分组非法）时仅记录日志，状态保持不变，避免数据错乱
+          console.error('[ChatBuddy] reorderAssistants failed:', err);
+        }
         this.postState(this.buildState());
         break;
       case 'modalResult':
@@ -242,7 +253,7 @@ export function buildAssistantsState(
     note: a.note.trim(),
     avatar: a.avatar?.trim() || undefined,
     groupId: mode === 'recycle' ? (a.originalGroupId || DEFAULT_GROUP_ID) : a.groupId,
-    pinned: a.pinned,
+    sortOrder: a.sortOrder,
     isDeleted: a.isDeleted,
     contextValue: getAssistantContextValue(a)
   }));

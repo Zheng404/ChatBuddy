@@ -8,12 +8,15 @@
  * 导出函数 getSidebarStyles(): string，返回完整 CSS 文本（不含 <style> 标签）。
  */
 import { SHARED_WEBVIEW_BASE } from './webviewBaseTheme';
+import { SHARED_FORM_STYLE } from './webviewFormTheme';
 import { SHARED_TOAST_STYLE } from './toastTheme';
 
 export function getSidebarStyles(): string {
   return `/* ─── 侧边栏 Webview 共享样式 ─────────────────────────────── */
 
 ${SHARED_WEBVIEW_BASE}
+
+${SHARED_FORM_STYLE}
 
 /* 侧边栏专用变量覆盖 */
 /* --bg 保持 --vscode-sideBar-background，确保与 VS Code 原生侧边栏融为一体。
@@ -306,37 +309,6 @@ ${SHARED_TOAST_STYLE}
   display: inline-flex;
 }
 
-/* ─── 内联图标按钮 ─────────────────────────────────────────── */
-.icon-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  padding: 0;
-  border: none;
-  background: transparent;
-  color: var(--fg);
-  font-family: codicon, var(--vscode-font-family);
-  font-size: 14px;
-  cursor: pointer;
-  border-radius: var(--radius-sm);
-  transition: background var(--duration-normal) ease;
-}
-
-.icon-button:hover {
-  background-color: var(--vscode-toolbar-hoverBackground, var(--vscode-list-hoverBackground));
-}
-
-.icon-button:active {
-  background-color: var(--vscode-toolbar-activeBackground, var(--vscode-list-hoverBackground));
-}
-
-.icon-button-danger:hover {
-  background-color: var(--vscode-inputValidation-errorBackground, var(--vscode-list-hoverBackground));
-  color: var(--vscode-errorForeground, var(--fg));
-}
-
 /* ─── spacer 空行（占位填充） ──────────────────────────────── */
 .tree-spacer {
   height: 26px;
@@ -400,25 +372,12 @@ ${SHARED_TOAST_STYLE}
 }
 
 /* ─── 空状态 ───────────────────────────────────────────────── */
-.sidebar-empty {
+.tree-list-empty {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   padding: 24px 16px;
-  color: var(--muted);
-  text-align: center;
-  gap: 8px;
-}
-
-.sidebar-empty .codicon {
-  font-size: 24px;
-  opacity: 0.4;
-}
-
-.sidebar-empty-text {
-  font-size: 12px;
-  line-height: 1.5;
 }
 
 /* ─── scrollTo 临时高亮（flash 动画） ──────────────────────── */
@@ -430,6 +389,29 @@ ${SHARED_TOAST_STYLE}
 
 .flash-highlight {
   animation: sidebar-flash 0.8s ease-out;
+}
+
+/* ─── 助手拖拽排序视觉反馈 ─────────────────────────────────── */
+.tree-item[draggable="true"] {
+  cursor: grab;
+}
+
+.tree-item.dragging {
+  opacity: 0.5;
+  box-shadow: 0 4px 8px rgba(0, 0, 0, 0.2);
+}
+
+.tree-item.drop-before {
+  box-shadow: inset 0 2px 0 0 var(--accent);
+}
+
+.tree-item.drop-after {
+  box-shadow: inset 0 -2px 0 0 var(--accent);
+}
+
+.tree-group.drop-into {
+  background-color: var(--vscode-list-dropBackground, var(--vscode-list-activeSelectionBackground));
+  color: var(--vscode-list-activeSelectionForeground, var(--fg));
 }
 
 /* ─── Settings 侧边栏条目 ──────────────────────────────────── */
