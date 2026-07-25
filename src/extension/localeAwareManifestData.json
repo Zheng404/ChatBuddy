@@ -33,20 +33,6 @@
       }
     },
     {
-      "command": "chatbuddy.pinAssistant",
-      "titles": {
-        "en": "Pin",
-        "zh-CN": "置顶"
-      }
-    },
-    {
-      "command": "chatbuddy.unpinAssistant",
-      "titles": {
-        "en": "Unpin",
-        "zh-CN": "取消置顶"
-      }
-    },
-    {
       "command": "chatbuddy.editAssistant",
       "titles": {
         "en": "Edit",

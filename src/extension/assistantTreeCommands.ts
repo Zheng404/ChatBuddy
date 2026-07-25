@@ -26,17 +26,26 @@ export function registerAssistantTreeCommands(ctx: ExtensionContext): vscode.Dis
     vscode.commands.registerCommand('chatbuddy.createAssistant', async () => {
       const choice = await vscodeServices.modal.showQuickPick(
         [
-          { label: strings().createAssistantChoiceFromTemplate, value: 'template' },
-          { label: strings().createAssistantChoiceNew, value: 'new' }
+          { label: strings().createAssistantChoiceNew, value: 'new', icon: 'add' },
+          { label: strings().createAssistantChoiceFromTemplate, value: 'template', icon: 'layout' },
+          { label: strings().createAssistantChoiceImport, value: 'import', icon: 'cloud-upload' }
         ],
         {
           title: strings().createAssistantChoiceTitle,
-          targetView: 'chatbuddy.assistantsView'
+          targetView: 'chatbuddy.assistantsView',
+          autoConfirm: true
         }
       );
-      if (!choice) { return; }
-      if ((choice as any).value === 'new') {
+      if (!choice || Array.isArray(choice)) { return; }
+      if (choice.value === 'new') {
         assistantEditorPanelController.openCreateAssistantEditor();
+        return;
+      }
+      if (choice.value === 'import') {
+        // 从文件导入：打开新建编辑器后立即进入导入流程，解析结果覆盖表单，
+        // 用户确认后通过正常保存流程创建助手
+        assistantEditorPanelController.openCreateAssistantEditor();
+        await assistantEditorPanelController.importAssistantIntoEditor();
         return;
       }
       const templates = repository.getTemplates();
@@ -48,15 +57,16 @@ export function registerAssistantTreeCommands(ctx: ExtensionContext): vscode.Dis
         templates.map((t) => ({
           label: t.name,
           description: t.description || '',
-          value: t.id
+          value: t.id,
+          icon: 'symbol-misc'
         })),
         {
           title: strings().templatePickerPlaceholder,
           targetView: 'chatbuddy.assistantsView'
         }
       );
-      if (!picked) { return; }
-      const created = repository.createAssistantFromTemplate((picked as any).value);
+      if (!picked || Array.isArray(picked)) { return; }
+      const created = repository.createAssistantFromTemplate(picked.value);
       if (!created) { return; }
       refreshAll();
       assistantEditorPanelController.openAssistantEditor(created.id);
@@ -72,15 +82,16 @@ export function registerAssistantTreeCommands(ctx: ExtensionContext): vscode.Dis
         templates.map((t) => ({
           label: t.name,
           description: t.description || '',
-          value: t.id
+          value: t.id,
+          icon: 'symbol-misc'
         })),
         {
           title: strings().templatePickerPlaceholder,
           targetView: 'chatbuddy.assistantsView'
         }
       );
-      if (!picked) { return; }
-      const created = repository.createAssistantFromTemplate((picked as any).value);
+      if (!picked || Array.isArray(picked)) { return; }
+      const created = repository.createAssistantFromTemplate(picked.value);
       if (!created) { return; }
       refreshAll();
       assistantEditorPanelController.openAssistantEditor(created.id);

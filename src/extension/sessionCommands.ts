@@ -11,7 +11,7 @@ import * as path from 'path';
 import { formatString } from '../chatbuddy/i18n';
 import { warn } from '../chatbuddy/utils';
 import type { ExtensionContext } from './shared';
-import { buildSessionExportFileName, buildSessionExportContent } from './shared';
+import { buildSessionExportFileName, buildSessionExportContent, SessionExportFormat } from './sessionExport';
 
 export function registerSessionCommands(ctx: ExtensionContext): vscode.Disposable[] {
   const { repository, chatController, vscodeServices, refreshAll, getRuntimeLocale, getRuntimeStrings } = ctx;
@@ -30,7 +30,7 @@ export function registerSessionCommands(ctx: ExtensionContext): vscode.Disposabl
         void vscodeServices.modal.showConfirm(strings().noAssistantSelectedBody, { type: 'info' });
         return;
       }
-      const currentSession = repository.getSessionById(sessionId);
+      const currentSession = await repository.getSessionById(sessionId);
       if (!currentSession || currentSession.assistantId !== assistantId) {
         void vscodeServices.modal.showConfirm(strings().noSessionsToRename, { type: 'info' });
         return;
@@ -64,7 +64,7 @@ export function registerSessionCommands(ctx: ExtensionContext): vscode.Disposabl
         void vscodeServices.modal.showConfirm(strings().noAssistantSelectedBody, { type: 'info' });
         return;
       }
-      const currentSession = repository.getSessionById(sessionId);
+      const currentSession = await repository.getSessionById(sessionId);
       if (!currentSession || currentSession.assistantId !== assistantId) {
         void vscodeServices.modal.showConfirm(strings().noSessionsToDelete, { type: 'info' });
         return;
@@ -86,24 +86,24 @@ export function registerSessionCommands(ctx: ExtensionContext): vscode.Disposabl
         void vscodeServices.modal.showConfirm(strings().noAssistantSelectedBody, { type: 'info' });
         return;
       }
-      const currentSession = repository.getSessionById(sessionId);
+      const currentSession = await repository.getSessionById(sessionId);
       if (!currentSession || currentSession.assistantId !== assistantId) {
         void vscodeServices.modal.showConfirm(strings().noSessionsToExport, { type: 'info' });
         return;
       }
       const formatPick = await vscodeServices.modal.showQuickPick(
         [
-          { label: strings().exportFormatJson, value: 'json', extension: 'json' },
-          { label: strings().exportFormatMarkdown, value: 'markdown', extension: 'md' },
-          { label: strings().exportFormatHtml, value: 'html', extension: 'html' }
+          { label: strings().exportFormatJson, value: 'json' as SessionExportFormat, extension: 'json' },
+          { label: strings().exportFormatMarkdown, value: 'markdown' as SessionExportFormat, extension: 'md' },
+          { label: strings().exportFormatHtml, value: 'html' as SessionExportFormat, extension: 'html' }
         ],
         {
           title: strings().exportSessionAction,
           message: strings().exportFormatPrompt
         }
       );
-      if (!formatPick) { return; }
-      const picked = formatPick as any;
+      if (!formatPick || Array.isArray(formatPick)) { return; }
+      const picked = formatPick;
       const fileName = buildSessionExportFileName(currentSession.title || strings().untitledSession, picked.extension);
       const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri;
       const defaultUri = workspaceRoot

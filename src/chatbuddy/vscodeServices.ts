@@ -7,7 +7,9 @@
 
 import type {
   Uri,
+  ViewColumn,
   WebviewPanel,
+  WebviewPanelOptions,
   WebviewViewProvider,
   Disposable,
   Event,
@@ -49,6 +51,10 @@ import type {
   Clipboard,
   WorkspaceConfiguration,
   EventEmitter,
+  FileStat,
+  FileType,
+  ConfigurationChangeEvent,
+  WorkspaceFoldersChangeEvent,
 } from './abstractions/vscode';
 import type { ModalService } from './modalTypes';
 
@@ -82,10 +88,19 @@ export interface WindowService {
   showSaveDialog(options?: SaveDialogOptions): Thenable<Uri | undefined>;
 
   /** 创建 WebView 面板 */
-  createWebviewPanel(viewType: string, title: string, showOptions: any, options?: any): WebviewPanel;
+  createWebviewPanel(
+    viewType: string,
+    title: string,
+    showOptions: ViewColumn | { viewColumn: ViewColumn; preserveFocus?: boolean },
+    options?: WebviewPanelOptions
+  ): WebviewPanel;
 
   /** 注册 WebViewViewProvider */
-  registerWebviewViewProvider(viewId: string, provider: WebviewViewProvider, options?: any): Disposable;
+  registerWebviewViewProvider(
+    viewId: string,
+    provider: WebviewViewProvider,
+    options?: { webviewOptions?: { retainContextWhenHidden?: boolean } }
+  ): Disposable;
 
   /** 创建输出通道 */
   createOutputChannel(name: string): OutputChannel;
@@ -119,8 +134,8 @@ export interface WorkspaceService {
     writeFile(uri: Uri, content: Uint8Array): Thenable<void>;
     delete(uri: Uri, options?: { recursive?: boolean; useTrash?: boolean }): Thenable<void>;
     rename(source: Uri, target: Uri, options?: { overwrite?: boolean }): Thenable<void>;
-    stat(uri: Uri): Thenable<any>;
-    readDirectory(uri: Uri): Thenable<[string, any][]>;
+    stat(uri: Uri): Thenable<FileStat>;
+    readDirectory(uri: Uri): Thenable<[string, FileType][]>;
     createDirectory(uri: Uri): Thenable<void>;
   };
 
@@ -128,10 +143,10 @@ export interface WorkspaceService {
   readonly workspaceFolders: readonly WorkspaceFolder[] | undefined;
 
   /** 工作区文件变化事件 */
-  readonly onDidChangeConfiguration: Event<any>;
+  readonly onDidChangeConfiguration: Event<ConfigurationChangeEvent>;
 
   /** 工作区文件夹变化事件 */
-  readonly onDidChangeWorkspaceFolders: Event<any>;
+  readonly onDidChangeWorkspaceFolders: Event<WorkspaceFoldersChangeEvent>;
 }
 
 // ─── 命令服务接口 ────────────────────────────────────────────────────
@@ -201,6 +216,7 @@ export interface ExtensionService {
   readonly isActive: boolean;
 
   /** 获取所有扩展 */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- 与 vscode.d.ts 官方签名 Extension<any> 保持一致
   readonly all: readonly Extension<any>[];
 }
 
@@ -333,4 +349,13 @@ export interface VscodeServices {
 
   /** 创建事件发射器 */
   createEventEmitter<T>(): EventEmitter<T>;
+
+  /** 注册 WebView 的 Modal postMessage 函数 */
+  registerModalPostMessage(id: string, postMessage: (message: unknown) => void): void;
+
+  /** 注销 WebView 的 Modal postMessage 函数 */
+  unregisterModalPostMessage(id: string): void;
+
+  /** 处理来自 WebView 的 Modal 结果消息 */
+  handleModalResult(message: { type: 'modalResult'; id: string; result: import('./modalTypes').ModalResult }): void;
 }

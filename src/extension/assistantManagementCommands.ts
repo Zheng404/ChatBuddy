@@ -1,13 +1,14 @@
 /**
  * 助手管理命令注册模块。
  *
- * 注册助手的创建、编辑、删除、置顶、恢复、彻底删除等 CRUD 命令。
+ * 注册助手的创建、编辑、删除、恢复、彻底删除等 CRUD 命令。
  *
  * 阶段 2.3：所有命令 handler 参数从 AssistantNode 改为 assistantId: string，
  *          适配侧边栏 Webview View 直接传 id 的调用模式。
  */
 import * as vscode from 'vscode';
 import { formatString } from '../chatbuddy/i18n';
+import { exportAssistantProfileToFile } from '../chatbuddy/assistantEditorPanel';
 import type { ExtensionContext } from './shared';
 
 export function registerAssistantManagementCommands(ctx: ExtensionContext): vscode.Disposable[] {
@@ -15,16 +16,6 @@ export function registerAssistantManagementCommands(ctx: ExtensionContext): vsco
   const strings = getRuntimeStrings;
 
   return [
-    vscode.commands.registerCommand('chatbuddy.pinAssistant', (assistantId?: string) => {
-      if (!assistantId) { return; }
-      repository.toggleAssistantPinned(assistantId);
-      refreshAll();
-    }),
-    vscode.commands.registerCommand('chatbuddy.unpinAssistant', (assistantId?: string) => {
-      if (!assistantId) { return; }
-      repository.toggleAssistantPinned(assistantId);
-      refreshAll();
-    }),
     vscode.commands.registerCommand('chatbuddy.editAssistant', (assistantId?: string) => {
       const id = assistantId ?? repository.getSelectedAssistantId();
       if (!id) { return; }
@@ -34,6 +25,19 @@ export function registerAssistantManagementCommands(ctx: ExtensionContext): vsco
         return;
       }
       assistantEditorPanelController.openAssistantEditor(id);
+    }),
+    vscode.commands.registerCommand('chatbuddy.exportAssistant', async (assistantId?: string) => {
+      const id = assistantId ?? repository.getSelectedAssistantId();
+      if (!id) { return; }
+      // 回收站中的已删除助手不提供导出入口（右键菜单不渲染该项），此处兜底拦截
+      const assistant = repository.getAssistantById(id);
+      if (!assistant || assistant.isDeleted) { return; }
+      const result = await exportAssistantProfileToFile(assistant, strings());
+      if (result.status === 'exported') {
+        void vscodeServices.modal.showConfirm(formatString(strings().assistantExportDone, { path: result.path }), { type: 'info', targetView: 'chatbuddy.assistantsView' });
+      } else if (result.status === 'failed') {
+        void vscodeServices.modal.showConfirm(strings().assistantExportFailed, { type: 'error', targetView: 'chatbuddy.assistantsView' });
+      }
     }),
     vscode.commands.registerCommand('chatbuddy.renameAssistant', (assistantId?: string, newName?: string) => {
       if (!assistantId || !newName?.trim()) { return; }

@@ -6,6 +6,9 @@
  *
  * 使用简化的适配器模式，通过类型断言处理 vscode 类型与抽象类型的差异。
  */
+/* eslint-disable @typescript-eslint/no-explicit-any --
+ * 防腐层边界文件：大量 `as unknown as` 断言用于对齐 vscode 原生类型与内部抽象类型，
+ * 这是适配器模式的职责所在。业务层（chatbuddy/）禁止使用 any，统一在此收口。 */
 import * as vscode from 'vscode';
 
 import type {
@@ -83,7 +86,6 @@ function wrapDisposable(disposable: vscode.Disposable): Disposable {
 
 // ─── Event 工具函数 ──────────────────────────────────────────────────
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 function wrapEvent(event: vscode.Event<any>): Event<any> {
   return event as Event<any>;
 }

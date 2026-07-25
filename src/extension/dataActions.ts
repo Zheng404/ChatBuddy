@@ -11,7 +11,7 @@ import { formatString } from '../chatbuddy/i18n';
 import { ChatStateRepository } from '../chatbuddy/stateRepository';
 import { warn } from '../chatbuddy/utils';
 import { DataActionResult, ActivationSidebarViewProviders } from './activationTypes';
-import { buildBackupFileName } from './shared';
+import { buildBackupFileName } from './sessionExport';
 import type { VscodeServices } from '../chatbuddy/vscodeServices';
 
 /**
@@ -128,7 +128,7 @@ export function createDataActionHandlers(args: {
       if (!uri) {
         return undefined;
       }
-      const backup = repository.exportBackupData();
+      const backup = await repository.exportBackupData();
       const archive = createBackupArchive(backup);
       await vscode.workspace.fs.writeFile(uri, Buffer.from(archive));
       return {
