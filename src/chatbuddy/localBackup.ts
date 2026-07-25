@@ -28,7 +28,7 @@ export async function createLocalBackup(
 
   const fileName = buildTimestampedFileName();
   const filePath = path.join(directory, fileName);
-  const backup = repository.exportBackupData();
+  const backup = await repository.exportBackupData();
   const archive = createBackupArchive(backup);
 
   const tmpPath = filePath + '.tmp';

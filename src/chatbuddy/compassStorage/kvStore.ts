@@ -36,16 +36,14 @@ export class CompassKvStore {
   }
 
   public async persist(paths: CompassPaths): Promise<void> {
-    try {
-      if (!this.kv.size) {
-        await removeFileIfExists(paths.kvPath);
-        return;
-      }
-      const payload = Object.fromEntries([...this.kv.entries()].sort(([a], [b]) => a.localeCompare(b)));
-      await writeJsonAtomic(paths.kvPath, payload);
-    } finally {
+    if (!this.kv.size) {
+      await removeFileIfExists(paths.kvPath);
       this.dirty = false;
+      return;
     }
+    const payload = Object.fromEntries([...this.kv.entries()].sort(([a], [b]) => a.localeCompare(b)));
+    await writeJsonAtomic(paths.kvPath, payload);
+    this.dirty = false;
   }
 
   public hasData(): boolean {

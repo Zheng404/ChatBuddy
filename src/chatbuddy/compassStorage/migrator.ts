@@ -149,7 +149,14 @@ export class CompassMigrator {
   private async persistStores(): Promise<void> {
     await this.context.sessionStore.persist(this.context.paths);
     await this.context.kvStore.persist(this.context.paths);
-    await this.context.settingsStore.persist(this.context.paths);
+    // settingsStore.persist 写失败时会抛出（运行时路径借此感知失败并重试）。
+    // 迁移路径捕获后继续：由后续 assertCompassSnapshot 统一判定一致性，
+    // 失败时按原有语义回退 SQLite 恢复，保持启动容错不变。
+    try {
+      await this.context.settingsStore.persist(this.context.paths);
+    } catch (err) {
+      error('[Compass] Settings persist failed during migration, continuing to snapshot validation:', err);
+    }
   }
 
   private async cleanupLegacySqliteIfPresent(): Promise<void> {

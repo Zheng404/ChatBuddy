@@ -92,6 +92,71 @@ export async function writeJsonAtomic(filePath: string, data: unknown): Promise<
   await writeTextAtomic(filePath, json);
 }
 
+const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * 跨进程文件锁（基于 O_EXCL 锁文件 + stale 检测）。
+ *
+ * 用于多 IDE 窗口共享同一 globalStorage 时的并发写入互斥，
+ * 避免全量重写/索引文件互相覆盖。锁文件为 `${targetPath}.lock`，
+ * 超过 staleMs 视为僵死可被抢占。
+ *
+ * 依赖本地文件系统 O_EXCL 原子语义（不适用于 NFS 等共享网络盘）。
+ */
+export async function withFileLock<T>(
+  targetPath: string,
+  fn: () => Promise<T>,
+  options?: { timeoutMs?: number; staleMs?: number; retryIntervalMs?: number }
+): Promise<T> {
+  const timeoutMs = options?.timeoutMs ?? 10_000;
+  const staleMs = options?.staleMs ?? 30_000;
+  const retryIntervalMs = options?.retryIntervalMs ?? 50;
+  const lockPath = `${targetPath}.lock`;
+  const deadline = Date.now() + timeoutMs;
+
+  const tryAcquire = async (): Promise<boolean> => {
+    try {
+      const handle = await fs.promises.open(lockPath, 'wx');
+      await handle.writeFile(`${process.pid}:${Date.now()}`, 'utf-8');
+      await handle.close();
+      return true;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code !== 'EEXIST') {
+        throw err;
+      }
+      return false;
+    }
+  };
+
+  const isStale = async (): Promise<boolean> => {
+    try {
+      const stat = await fs.promises.stat(lockPath);
+      return Date.now() - stat.mtimeMs > staleMs;
+    } catch {
+      return false;
+    }
+  };
+
+  let acquired = false;
+  while (Date.now() < deadline) {
+    if (await tryAcquire()) { acquired = true; break; }
+    if (await isStale()) {
+      // 僵死锁，抢占删除（best-effort，下一轮重新公平竞争）
+      await fs.promises.unlink(lockPath).catch(() => undefined);
+    }
+    await delay(retryIntervalMs);
+  }
+  if (!acquired) {
+    throw new Error(`[Compass] Failed to acquire file lock within ${timeoutMs}ms: ${lockPath}`);
+  }
+
+  try {
+    return await fn();
+  } finally {
+    await fs.promises.unlink(lockPath).catch(() => undefined);
+  }
+}
+
 export async function appendTextFile(filePath: string, content: string): Promise<void> {
   await ensureDir(path.dirname(filePath));
   // 使用 'a' 模式（追加）写入。
@@ -330,25 +395,27 @@ const MAX_SNAPSHOTS = 3;
  */
 export async function createPrePersistSnapshot(
   metaPath: string,
-  stateCorePath: string,
+  files: Array<{ path: string; key: string }>,
   generation: number
 ): Promise<void> {
-  // 仅在当前 state.core.json 存在时创建快照
-  if (!(await fileExists(stateCorePath))) {
-    return;
-  }
-
   const snapshotDir = path.join(metaPath, SNAPSHOT_DIR_NAME);
   await ensureDir(snapshotDir);
 
-  const snapshotPath = path.join(snapshotDir, `state.core.${generation}.json`);
-  try {
-    await fs.promises.copyFile(stateCorePath, snapshotPath);
-  } catch (err) {
-    warn('Error creating pre-persist snapshot:', err);
+  // 备份全部结构化文件（而非仅 state.core），崩溃恢复时可整体还原，
+  // 避免顺序写入崩溃导致非 core 文件（providers/mcp 等）被默认空值覆盖。
+  for (const file of files) {
+    if (!(await fileExists(file.path))) {
+      continue;
+    }
+    const snapshotPath = path.join(snapshotDir, `${file.key}.${generation}.json`);
+    try {
+      await fs.promises.copyFile(file.path, snapshotPath);
+    } catch (err) {
+      warn(`Error creating pre-persist snapshot for ${file.key}:`, err);
+    }
   }
 
-  // 清理旧快照，保留最近 MAX_SNAPSHOTS 个
+  // 清理旧快照（按 key 分组各保留最近 MAX_SNAPSHOTS 个）
   await pruneOldSnapshots(snapshotDir);
 }
 
@@ -356,17 +423,20 @@ export async function createPrePersistSnapshot(
  * 从快照恢复 state.core.json。
  * 按 generation 降序尝试，返回第一个成功读取的内容。
  */
-export async function restoreFromSnapshot<T>(metaPath: string): Promise<T | undefined> {
+export async function restoreFromSnapshot<T>(
+  metaPath: string,
+  key = 'state.core'
+): Promise<T | undefined> {
   const snapshotDir = path.join(metaPath, SNAPSHOT_DIR_NAME);
   if (!(await fileExists(snapshotDir))) {
     return undefined;
   }
 
-  // 列出所有快照文件，按文件名降序排列（generation 越大越新）
+  // 列出匹配 key 的快照文件，按 generation 降序（越大越新）
   let entries: string[];
   try {
     entries = (await fs.promises.readdir(snapshotDir))
-      .filter((name) => name.startsWith('state.core.') && name.endsWith('.json'))
+      .filter((name) => name.startsWith(`${key}.`) && name.endsWith('.json'))
       .sort((a, b) => extractSnapshotGeneration(b) - extractSnapshotGeneration(a));
   } catch (err) {
     warn('Error listing snapshot files:', err);
@@ -374,8 +444,7 @@ export async function restoreFromSnapshot<T>(metaPath: string): Promise<T | unde
   }
 
   for (const entry of entries) {
-    // readJsonFile 现在会在 JSON 损坏时抛出（含 filePath）。
-    // 单个损坏快照不应中断整个恢复流程——catch 后继续尝试更老的快照。
+    // readJsonFile 在 JSON 损坏时抛出（含 filePath）。单个损坏快照不应中断恢复流程。
     let data: T | undefined;
     try {
       data = await readJsonFile<T>(path.join(snapshotDir, entry));
@@ -384,17 +453,17 @@ export async function restoreFromSnapshot<T>(metaPath: string): Promise<T | unde
       continue;
     }
     if (data) {
-      console.warn(`[Compass] Restored state.core from snapshot: ${entry}`);
+      console.warn(`[Compass] Restored ${key} from snapshot: ${entry}`);
       return data;
     }
   }
-
   return undefined;
 }
 
 /** 从快照文件名提取 generation 数值 */
 function extractSnapshotGeneration(name: string): number {
-  const match = name.match(/^state\.core\.(\d+)\.json$/);
+  // 匹配任意快照文件名末尾的 generation：{key}.{gen}.json
+  const match = name.match(/\.(\d+)\.json$/);
   return match ? parseInt(match[1], 10) : -1;
 }
 
@@ -402,16 +471,29 @@ function extractSnapshotGeneration(name: string): number {
 async function pruneOldSnapshots(snapshotDir: string): Promise<void> {
   let entries: string[];
   try {
-    entries = (await fs.promises.readdir(snapshotDir))
-      .filter((name) => name.startsWith('state.core.') && name.endsWith('.json'))
-      .sort((a, b) => extractSnapshotGeneration(a) - extractSnapshotGeneration(b));
+    entries = (await fs.promises.readdir(snapshotDir)).filter((name) => /\.\d+\.json$/.test(name));
   } catch (err) {
     warn('Error pruning old snapshots:', err);
     return;
   }
 
-  while (entries.length > MAX_SNAPSHOTS) {
-    const oldest = entries.shift()!;
-    await fs.promises.unlink(path.join(snapshotDir, oldest)).catch((err) => warn('Failed to delete old snapshot:', err));
+  // 按 key 分组（去掉末尾 .{gen}.json），每组保留最近 MAX_SNAPSHOTS 个
+  const byKey = new Map<string, string[]>();
+  for (const name of entries) {
+    const key = name.replace(/\.\d+\.json$/, '');
+    const group = byKey.get(key);
+    if (group) {
+      group.push(name);
+    } else {
+      byKey.set(key, [name]);
+    }
+  }
+
+  for (const names of byKey.values()) {
+    names.sort((a, b) => extractSnapshotGeneration(a) - extractSnapshotGeneration(b));
+    while (names.length > MAX_SNAPSHOTS) {
+      const oldest = names.shift()!;
+      await fs.promises.unlink(path.join(snapshotDir, oldest)).catch((err) => warn('Failed to delete old snapshot:', err));
+    }
   }
 }

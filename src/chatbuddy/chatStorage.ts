@@ -18,7 +18,7 @@ import {
   createCompassPaths,
   type CompassPaths
 } from './compassStorage';
-import { cleanOrphanTempFiles, ensureDir, fileExists, moveDirectoryContents, removeEmptyDirectoriesRecursively } from './compassStorage/io';
+import { cleanOrphanTempFiles, ensureDir, fileExists, moveDirectoryContents, removeEmptyDirectoriesRecursively, withFileLock } from './compassStorage/io';
 import { COMPASS_META_DIR_NAME, COMPASS_SESSIONS_DIR_NAME } from './compassStorage/paths';
 
 export const COMPASS_STATE_STORE_KEY = 'chatbuddy.state.compass';
@@ -68,7 +68,7 @@ export class ChatStorage {
     return this.sessionStore.listSessionsByAssistant(assistantId);
   }
 
-  public searchSessionIdsByContent(assistantId: string, keyword: string): string[] {
+  public async searchSessionIdsByContent(assistantId: string, keyword: string): Promise<string[]> {
     return this.sessionStore.searchSessionIdsByContent(assistantId, keyword);
   }
 
@@ -80,11 +80,11 @@ export class ChatStorage {
     return this.sessionStore.getLatestSessionSummary(assistantId);
   }
 
-  public getSessionDetailById(sessionId: string): ChatSessionDetail | undefined {
+  public async getSessionDetailById(sessionId: string): Promise<ChatSessionDetail | undefined> {
     return this.sessionStore.getSessionDetailById(sessionId);
   }
 
-  public getSessionDetail(assistantId: string, sessionId: string): ChatSessionDetail | undefined {
+  public async getSessionDetail(assistantId: string, sessionId: string): Promise<ChatSessionDetail | undefined> {
     return this.sessionStore.getSessionDetail(assistantId, sessionId);
   }
 
@@ -121,70 +121,70 @@ export class ChatStorage {
     return changed;
   }
 
-  public appendMessage(
+  public async appendMessage(
     assistantId: string,
     sessionId: string,
     message: ChatMessage,
     updatedAt: number,
     persist = true
-  ): boolean {
-    const changed = this.sessionStore.appendMessage(assistantId, sessionId, message, updatedAt);
+  ): Promise<boolean> {
+    const changed = await this.sessionStore.appendMessage(assistantId, sessionId, message, updatedAt);
     if (changed && persist) {
       this.schedulePersist();
     }
     return changed;
   }
 
-  public updateLastAssistantMessage(
+  public async updateLastAssistantMessage(
     assistantId: string,
     sessionId: string,
     updater: (current: ChatMessage | undefined) => ChatMessage,
     updatedAt: number,
     persist = true
-  ): boolean {
-    const changed = this.sessionStore.updateLastAssistantMessage(assistantId, sessionId, updater, updatedAt);
+  ): Promise<boolean> {
+    const changed = await this.sessionStore.updateLastAssistantMessage(assistantId, sessionId, updater, updatedAt);
     if (changed && persist) {
       this.schedulePersist();
     }
     return changed;
   }
 
-  public truncateMessages(
+  public async truncateMessages(
     assistantId: string,
     sessionId: string,
     keepCount: number,
     updatedAt: number,
     persist = true
-  ): boolean {
-    const changed = this.sessionStore.truncateMessages(assistantId, sessionId, keepCount, updatedAt);
+  ): Promise<boolean> {
+    const changed = await this.sessionStore.truncateMessages(assistantId, sessionId, keepCount, updatedAt);
     if (changed && persist) {
       this.schedulePersist();
     }
     return changed;
   }
 
-  public truncateMessagesAfter(
+  public async truncateMessagesAfter(
     assistantId: string,
     sessionId: string,
     messageId: string,
     updatedAt: number,
     persist = true
-  ): boolean {
-    const changed = this.sessionStore.truncateMessagesAfter(assistantId, sessionId, messageId, updatedAt);
+  ): Promise<boolean> {
+    const changed = await this.sessionStore.truncateMessagesAfter(assistantId, sessionId, messageId, updatedAt);
     if (changed && persist) {
       this.schedulePersist();
     }
     return changed;
   }
 
-  public deleteMessage(
+  public async deleteMessage(
     assistantId: string,
     sessionId: string,
     messageId: string,
     updatedAt: number,
     persist = true
-  ): boolean {
-    const changed = this.sessionStore.deleteMessage(assistantId, sessionId, messageId, updatedAt);
+  ): Promise<boolean> {
+    const changed = await this.sessionStore.deleteMessage(assistantId, sessionId, messageId, updatedAt);
     if (changed && persist) {
       this.schedulePersist();
     }
@@ -263,7 +263,7 @@ export class ChatStorage {
     }
   }
 
-  public listAllSessions(): ChatSessionDetail[] {
+  public async listAllSessions(): Promise<ChatSessionDetail[]> {
     return this.sessionStore.listAllSessions();
   }
 
@@ -345,9 +345,9 @@ export class ChatStorage {
     return this.paths?.rootPath;
   }
 
-  public clearSessionMessages(assistantId: string, sessionId: string, updatedAt: number, persist = true): boolean {
+  public async clearSessionMessages(assistantId: string, sessionId: string, updatedAt: number, persist = true): Promise<boolean> {
     try {
-      const changed = this.sessionStore.clearSessionMessages(assistantId, sessionId, updatedAt);
+      const changed = await this.sessionStore.clearSessionMessages(assistantId, sessionId, updatedAt);
       if (changed && persist) {
         this.schedulePersist();
       }
@@ -358,16 +358,16 @@ export class ChatStorage {
     }
   }
 
-  public updateMessage(
+  public async updateMessage(
     assistantId: string,
     sessionId: string,
     messageId: string,
     newContent: string,
     updatedAt: number,
     persist = true
-  ): boolean {
+  ): Promise<boolean> {
     try {
-      const changed = this.sessionStore.updateMessage(assistantId, sessionId, messageId, newContent, updatedAt);
+      const changed = await this.sessionStore.updateMessage(assistantId, sessionId, messageId, newContent, updatedAt);
       if (changed && persist) {
         this.schedulePersist();
       }
@@ -441,37 +441,43 @@ export class ChatStorage {
   private async enqueuePersist(): Promise<void> {
     const paths = this.requirePaths();
     const persistTask = async () => {
-      // 检查是否有脏数据需要写入
-      const sessionDirty = this.sessionStore.isDirty();
-      const kvDirty = this.kvStore.isDirty();
-      const settingsDirty = this.settingsStore.isDirty();
-
-      if (!sessionDirty && !kvDirty && !settingsDirty) {
-        return; // 无变更，跳过整个 flush（通常减少 90%+ 的 pre-reload I/O）
-      }
-
+      // 确保锁文件所在目录存在（跨进程锁创建依赖）
       await ensureDir(paths.metaPath);
-      await ensureDir(paths.sessionsPath);
+      // 跨进程锁：多 IDE 窗口共享同一 globalStorage 时，串行化 persist 避免文件互相覆盖
+      await withFileLock(paths.stateCorePath, async () => {
+        // 检查是否有脏数据需要写入
+        const sessionDirty = this.sessionStore.isDirty();
+        const kvDirty = this.kvStore.isDirty();
+        const settingsDirty = this.settingsStore.isDirty();
 
-      // 仅写入有变更的 store，并行执行
-      const tasks: Promise<void>[] = [];
-      if (sessionDirty) {
-        tasks.push(this.sessionStore.persist(paths));
-      }
-      if (kvDirty) {
-        tasks.push(this.kvStore.persist(paths));
-      }
-      if (settingsDirty) {
-        tasks.push(this.settingsStore.persist(paths));
-      }
-      await Promise.all(tasks);
+        if (!sessionDirty && !kvDirty && !settingsDirty) {
+          return; // 无变更，跳过整个 flush（通常减少 90%+ 的 pre-reload I/O）
+        }
+
+        await ensureDir(paths.sessionsPath);
+
+        // 仅写入有变更的 store，并行执行
+        const tasks: Promise<void>[] = [];
+        if (sessionDirty) {
+          tasks.push(this.sessionStore.persist(paths));
+        }
+        if (kvDirty) {
+          tasks.push(this.kvStore.persist(paths));
+        }
+        if (settingsDirty) {
+          tasks.push(this.settingsStore.persist(paths));
+        }
+        await Promise.all(tasks);
+      });
     };
 
-    this.persistQueue = this.persistQueue.then(persistTask, persistTask);
-    this.persistQueue = this.persistQueue.catch((err) => {
+    const run = this.persistQueue.then(persistTask, persistTask);
+    this.persistQueue = run.catch((err) => {
       error('ChatStorage persist error:', err);
     });
-    await this.persistQueue;
+    // 将失败传播给 flush() 调用方（队列本身已 catch，不会中断后续持久化），
+    // 让 StatePersistenceService 的 executeWithRetry 能感知失败并真正执行重试
+    await run;
   }
 
   private requirePaths(): CompassPaths {

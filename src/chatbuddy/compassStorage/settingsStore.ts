@@ -118,8 +118,7 @@ function cloneStateCore(core: StructuredStateCoreFile): StructuredStateCoreFile 
     groups: core.groups.map((group) => ({ ...group })),
     assistants: core.assistants.map((assistant) => ({
       ...assistant,
-      enabledMcpServerIds: [...assistant.enabledMcpServerIds],
-      overrides: assistant.overrides ? { ...assistant.overrides } : undefined
+      enabledMcpServerIds: [...assistant.enabledMcpServerIds]
     })),
     templates: core.templates ? core.templates.map((t) => ({ ...t })) : undefined
   };
@@ -278,7 +277,10 @@ function toPersistedStateLiteForStorage(
         settings.locale === 'auto' || settings.locale === 'zh-CN' || settings.locale === 'en'
           ? settings.locale
           : base.settings.locale,
-      sendShortcut: settings.sendShortcut === 'ctrlEnter' ? 'ctrlEnter' : 'enter',
+      sendShortcut:
+        settings.sendShortcut === 'ctrlEnter' || settings.sendShortcut === 'shiftEnter'
+          ? settings.sendShortcut
+          : 'enter',
       chatTabMode: settings.chatTabMode === 'multi' ? 'multi' : 'single',
       localBackup: settings.localBackup ?? base.settings.localBackup
     }
@@ -291,8 +293,7 @@ export function persistedStateLiteToStructuredStateDocument(state: PersistedStat
       groups: state.groups.map((group) => ({ ...group })),
       assistants: state.assistants.map((assistant) => ({
         ...assistant,
-        enabledMcpServerIds: [...assistant.enabledMcpServerIds],
-        overrides: assistant.overrides ? { ...assistant.overrides } : undefined
+        enabledMcpServerIds: [...assistant.enabledMcpServerIds]
       })),
       templates: state.templates?.map((t) => ({ ...t }))
     },
@@ -347,8 +348,7 @@ export function structuredStateDocumentToPersistedStateLite(document: Structured
     groups: document.core.groups.map((group) => ({ ...group })),
     assistants: document.core.assistants.map((assistant) => ({
       ...assistant,
-      enabledMcpServerIds: [...assistant.enabledMcpServerIds],
-      overrides: assistant.overrides ? { ...assistant.overrides } : undefined
+      enabledMcpServerIds: [...assistant.enabledMcpServerIds]
     })),
     selectedAssistantId: document.ui.selectedAssistantId,
     selectedSessionIdByAssistant: { ...document.ui.selectedSessionIdByAssistant },
@@ -467,7 +467,14 @@ export class CompassSettingsStore {
 
       try {
         // 写入前快照：备份当前 state.core.json，用于崩溃恢复
-        await createPrePersistSnapshot(paths.metaPath, paths.stateCorePath, commit.generation);
+        await createPrePersistSnapshot(paths.metaPath, [
+          { path: paths.stateCorePath, key: 'state.core' },
+          { path: paths.uiSelectionPath, key: 'ui.selection' },
+          { path: paths.settingsGeneralPath, key: 'settings.general' },
+          { path: paths.settingsModelConfigPath, key: 'settings.model-config' },
+          { path: paths.settingsDefaultModelsPath, key: 'settings.default-models' },
+          { path: paths.settingsMcpPath, key: 'settings.mcp' }
+        ], commit.generation);
 
         // 写入前标记：标识正在写入中（崩溃恢复信号）
         await writeJsonAtomic(paths.structuredStateWritingMarkerPath, {
@@ -539,10 +546,19 @@ export class CompassSettingsStore {
     }
 
     // 只有结构化文件和 API keys 都写入成功，才清除 dirty 标志
-    // 任一阶段失败都保留 dirty，让下次 enqueuePersist 自动重试，避免静默数据丢失
     if (structuredWriteOk && apiKeyWriteOk) {
       this.dirty = false;
+      return;
     }
+    // 任一阶段失败：保留 dirty 并抛出错误，让上层（executeWithRetry / 迁移流程）感知失败
+    // 并触发重试。此前错误仅写入日志，上层重试机制因收不到 rejection 而被架空。
+    const failedStages = [
+      structuredWriteOk ? undefined : 'structured state files',
+      apiKeyWriteOk ? undefined : 'provider API keys'
+    ]
+      .filter((stage): stage is string => !!stage)
+      .join(' and ');
+    throw new Error(`[Compass] Failed to persist ${failedStages}`);
   }
 
   public isDirty(): boolean {
@@ -571,34 +587,37 @@ export class CompassSettingsStore {
     }
 
     // 有写入标记：崩溃发生在 persist() 执行期间
-    // 先尝试从快照恢复 state.core.json（包含助手、分组、模板等重要数据）
-    if (this.core === undefined) {
-      const snapshotCore = await restoreFromSnapshot<StructuredStateCoreFile>(paths.metaPath);
-      if (snapshotCore && snapshotCore.groups && snapshotCore.assistants) {
-        this.core = snapshotCore;
-        console.warn('[Compass] Recovered state.core from pre-persist snapshot.');
-      }
-    }
-
-    // 统计有多少个结构化文件存在
-    const fields: Array<{ value: unknown; defaultFactory: () => unknown; setter: (v: unknown) => void; path: string }> = [
-      { value: this.core, defaultFactory: () => ({ groups: [], assistants: [], templates: [] }), setter: (v) => { this.core = v as StructuredStateCoreFile; }, path: paths.stateCorePath },
-      { value: this.ui, defaultFactory: () => ({ selectedAssistantId: '', selectedSessionIdByAssistant: {}, sessionPanelCollapsed: false, collapsedGroupIds: [] }), setter: (v) => { this.ui = v as StructuredUiSelectionFile; }, path: paths.uiSelectionPath },
-      { value: this.settingsGeneral, defaultFactory: () => ({}), setter: (v) => { this.settingsGeneral = v as StructuredSettingsGeneralFile; }, path: paths.settingsGeneralPath },
-      { value: this.settingsModelConfig, defaultFactory: () => ({ providers: [] }), setter: (v) => { this.settingsModelConfig = v as StructuredSettingsModelConfigFile; }, path: paths.settingsModelConfigPath },
-      { value: this.settingsDefaultModels, defaultFactory: () => ({ defaultModels: {} }), setter: (v) => { this.settingsDefaultModels = v as StructuredSettingsDefaultModelsFile; }, path: paths.settingsDefaultModelsPath },
-      { value: this.settingsMcp, defaultFactory: () => ({ mcp: { servers: [], groups: [] } }), setter: (v) => { this.settingsMcp = v as StructuredSettingsMcpFile; }, path: paths.settingsMcpPath }
+    // 每个缺失的结构化文件优先从对应快照恢复（含崩溃前的 providers/mcp 等完整数据），无快照再用默认值
+    const fields: Array<{ value: unknown; key: string; defaultFactory: () => unknown; setter: (v: unknown) => void; path: string }> = [
+      { value: this.core, key: 'state.core', defaultFactory: () => ({ groups: [], assistants: [], templates: [] }), setter: (v) => { this.core = v as StructuredStateCoreFile; }, path: paths.stateCorePath },
+      { value: this.ui, key: 'ui.selection', defaultFactory: () => ({ selectedAssistantId: '', selectedSessionIdByAssistant: {}, sessionPanelCollapsed: false, collapsedGroupIds: [] }), setter: (v) => { this.ui = v as StructuredUiSelectionFile; }, path: paths.uiSelectionPath },
+      { value: this.settingsGeneral, key: 'settings.general', defaultFactory: () => ({}), setter: (v) => { this.settingsGeneral = v as StructuredSettingsGeneralFile; }, path: paths.settingsGeneralPath },
+      { value: this.settingsModelConfig, key: 'settings.model-config', defaultFactory: () => ({ providers: [] }), setter: (v) => { this.settingsModelConfig = v as StructuredSettingsModelConfigFile; }, path: paths.settingsModelConfigPath },
+      { value: this.settingsDefaultModels, key: 'settings.default-models', defaultFactory: () => ({ defaultModels: {} }), setter: (v) => { this.settingsDefaultModels = v as StructuredSettingsDefaultModelsFile; }, path: paths.settingsDefaultModelsPath },
+      { value: this.settingsMcp, key: 'settings.mcp', defaultFactory: () => ({ mcp: { servers: [], groups: [] } }), setter: (v) => { this.settingsMcp = v as StructuredSettingsMcpFile; }, path: paths.settingsMcpPath }
     ];
 
     const existingCount = fields.filter((f) => f.value !== undefined).length;
 
     console.warn(
       `[Compass] Crash recovery: .writing.json marker found (generation ${writingMarker.generation}).` +
-      ` Incomplete structured state (${existingCount}/6 files). Filling missing files with defaults.`
+      ` Incomplete structured state (${existingCount}/6 files). Restoring from snapshots or filling with defaults.`
     );
 
     for (const field of fields) {
       if (field.value === undefined) {
+        // 优先从快照恢复（保留崩溃前的完整数据）
+        const snapshot = await restoreFromSnapshot<unknown>(paths.metaPath, field.key);
+        if (snapshot !== undefined) {
+          field.setter(snapshot);
+          try {
+            await writeJsonAtomic(field.path, snapshot);
+          } catch (repairError) {
+            console.warn(`[Compass] Failed to write restored snapshot for ${field.path}:`, repairError);
+          }
+          continue;
+        }
+        // 无快照兜底默认值
         const defaultValue = field.defaultFactory();
         field.setter(defaultValue);
         try {
@@ -781,138 +800,142 @@ export class CompassSettingsStore {
     }
 
     if (structuredFileCount === structuredTexts.length) {
-      if (structuredCommitText !== undefined) {
-        const commit = this.parseJsonFileText(paths.structuredStateCommitPath, structuredCommitText);
-        if (!commit.valid) {
-          return { valid: false, reason: commit.reason, mode: 'structured' };
+      const commitInvalid = this.validateStructuredCommit(paths, structuredCommitText, requireStructuredCommit);
+      if (commitInvalid) {
+        return commitInvalid;
+      }
+
+      // 逐文件校验 JSON 合法性与结构形状（表驱动，替代重复块）
+      const structuredFiles: ReadonlyArray<readonly [string, string, (value: unknown) => boolean, string]> = [
+        [paths.stateCorePath, coreText as string, isStructuredStateCoreFile, 'Structured state core file has an invalid shape'],
+        [paths.uiSelectionPath, uiText as string, isStructuredUiSelectionFile, 'Structured UI selection file has an invalid shape'],
+        [paths.settingsGeneralPath, settingsGeneralText as string, isStructuredSettingsGeneralFile, 'Structured settings.general file has an invalid shape'],
+        [paths.settingsModelConfigPath, settingsModelConfigText as string, isStructuredSettingsModelConfigFile, 'Structured settings.model-config file has an invalid shape'],
+        [paths.settingsDefaultModelsPath, settingsDefaultModelsText as string, isStructuredSettingsDefaultModelsFile, 'Structured settings.default-models file has an invalid shape'],
+        [paths.settingsMcpPath, settingsMcpText as string, isStructuredSettingsMcpFile, 'Structured settings.mcp file has an invalid shape']
+      ];
+      for (const [filePath, text, guard, shapeReason] of structuredFiles) {
+        const invalid = this.validateStructuredFile(filePath, text, guard, shapeReason);
+        if (invalid) {
+          return invalid;
         }
-        if (!isStructuredStateCommitFile(commit.value)) {
-          return { valid: false, reason: 'Structured state commit file has an invalid shape', mode: 'structured' };
-        }
-        if (commit.value.layoutVersion > COMPASS_LAYOUT_VERSION) {
-          return {
-            valid: false,
-            reason: `Structured state commit file is newer than supported: ${String(commit.value.layoutVersion)}`,
-            mode: 'structured'
-          };
-        }
-      } else if (requireStructuredCommit) {
-        return { valid: false, reason: 'Structured state commit file is missing', mode: 'structured' };
-      }
-
-      const core = this.parseJsonFileText(paths.stateCorePath, coreText as string);
-      if (!core.valid) {
-        return { valid: false, reason: core.reason, mode: 'structured' };
-      }
-      if (!isStructuredStateCoreFile(core.value)) {
-        return { valid: false, reason: 'Structured state core file has an invalid shape', mode: 'structured' };
-      }
-
-      const ui = this.parseJsonFileText(paths.uiSelectionPath, uiText as string);
-      if (!ui.valid) {
-        return { valid: false, reason: ui.reason, mode: 'structured' };
-      }
-      if (!isStructuredUiSelectionFile(ui.value)) {
-        return { valid: false, reason: 'Structured UI selection file has an invalid shape', mode: 'structured' };
-      }
-
-      const settingsGeneral = this.parseJsonFileText(paths.settingsGeneralPath, settingsGeneralText as string);
-      if (!settingsGeneral.valid) {
-        return { valid: false, reason: settingsGeneral.reason, mode: 'structured' };
-      }
-      if (!isStructuredSettingsGeneralFile(settingsGeneral.value)) {
-        return { valid: false, reason: 'Structured settings.general file has an invalid shape', mode: 'structured' };
-      }
-
-      const settingsModelConfig = this.parseJsonFileText(paths.settingsModelConfigPath, settingsModelConfigText as string);
-      if (!settingsModelConfig.valid) {
-        return { valid: false, reason: settingsModelConfig.reason, mode: 'structured' };
-      }
-      if (!isStructuredSettingsModelConfigFile(settingsModelConfig.value)) {
-        return {
-          valid: false,
-          reason: 'Structured settings.model-config file has an invalid shape',
-          mode: 'structured'
-        };
-      }
-
-      const settingsDefaultModels = this.parseJsonFileText(
-        paths.settingsDefaultModelsPath,
-        settingsDefaultModelsText as string
-      );
-      if (!settingsDefaultModels.valid) {
-        return { valid: false, reason: settingsDefaultModels.reason, mode: 'structured' };
-      }
-      if (!isStructuredSettingsDefaultModelsFile(settingsDefaultModels.value)) {
-        return {
-          valid: false,
-          reason: 'Structured settings.default-models file has an invalid shape',
-          mode: 'structured'
-        };
-      }
-
-      const settingsMcp = this.parseJsonFileText(paths.settingsMcpPath, settingsMcpText as string);
-      if (!settingsMcp.valid) {
-        return { valid: false, reason: settingsMcp.reason, mode: 'structured' };
-      }
-      if (!isStructuredSettingsMcpFile(settingsMcp.value)) {
-        return { valid: false, reason: 'Structured settings.mcp file has an invalid shape', mode: 'structured' };
       }
     } else if (structuredCommitText !== undefined) {
       return { valid: false, reason: 'Structured state commit file exists without structured state files', mode: 'empty' };
     }
 
     if (structuredFileCount === 0 && legacyStateText !== undefined) {
-      const legacyState = this.parseJsonFileText(paths.legacyStatePath, legacyStateText);
-      if (!legacyState.valid) {
-        return { valid: false, reason: legacyState.reason, mode: 'legacy' };
-      }
-      if (!isRecord(legacyState.value)) {
-        return { valid: false, reason: 'Legacy compass state file has an invalid shape', mode: 'legacy' };
+      const legacyInvalid = this.validateLegacyStateFile(paths.legacyStatePath, legacyStateText);
+      if (legacyInvalid) {
+        return legacyInvalid;
       }
     }
 
+    const hasStructured = structuredFileCount === structuredTexts.length;
     if (providerApiKeysText !== undefined) {
-      const providerApiKeys = this.parseJsonFileText(paths.providerApiKeysPath, providerApiKeysText);
-      if (!providerApiKeys.valid) {
-        return {
-          valid: false,
-          reason: providerApiKeys.reason,
-          mode: structuredFileCount === structuredTexts.length ? 'structured' : 'empty'
-        };
-      }
-      if (!isStringMap(providerApiKeys.value)) {
-        return {
-          valid: false,
-          reason: 'Structured provider API keys file has an invalid shape',
-          mode: structuredFileCount === structuredTexts.length ? 'structured' : 'empty'
-        };
+      const invalid = this.validateApiKeysFile(
+        paths.providerApiKeysPath,
+        providerApiKeysText,
+        'Structured provider API keys file has an invalid shape',
+        hasStructured ? 'structured' : 'empty'
+      );
+      if (invalid) {
+        return invalid;
       }
     } else if (legacyProviderApiKeysText !== undefined) {
-      const legacyProviderApiKeys = this.parseJsonFileText(paths.legacyProviderApiKeysPath, legacyProviderApiKeysText);
-      if (!legacyProviderApiKeys.valid) {
-        return {
-          valid: false,
-          reason: legacyProviderApiKeys.reason,
-          mode: structuredFileCount === structuredTexts.length ? 'structured' : structuredFileCount === 0 && legacyStateText !== undefined ? 'legacy' : 'empty'
-        };
-      }
-      if (!isStringMap(legacyProviderApiKeys.value)) {
-        return {
-          valid: false,
-          reason: 'Legacy provider API keys file has an invalid shape',
-          mode: structuredFileCount === structuredTexts.length ? 'structured' : structuredFileCount === 0 && legacyStateText !== undefined ? 'legacy' : 'empty'
-        };
+      const invalid = this.validateApiKeysFile(
+        paths.legacyProviderApiKeysPath,
+        legacyProviderApiKeysText,
+        'Legacy provider API keys file has an invalid shape',
+        hasStructured ? 'structured' : legacyStateText !== undefined ? 'legacy' : 'empty'
+      );
+      if (invalid) {
+        return invalid;
       }
     }
 
-    if (structuredFileCount === structuredTexts.length) {
+    if (hasStructured) {
       return { valid: true, mode: 'structured' };
     }
     if (legacyStateText !== undefined) {
       return { valid: true, mode: 'legacy' };
     }
     return { valid: true, mode: 'empty' };
+  }
+
+  /** 校验结构化状态提交标记：存在性（按需）、JSON 合法性、形状与布局版本 */
+  private validateStructuredCommit(
+    paths: CompassPaths,
+    structuredCommitText: string | undefined,
+    requireStructuredCommit: boolean
+  ): SettingsSnapshotValidationResult | undefined {
+    if (structuredCommitText === undefined) {
+      if (requireStructuredCommit) {
+        return { valid: false, reason: 'Structured state commit file is missing', mode: 'structured' };
+      }
+      return undefined;
+    }
+    const commit = this.parseJsonFileText(paths.structuredStateCommitPath, structuredCommitText);
+    if (!commit.valid) {
+      return { valid: false, reason: commit.reason, mode: 'structured' };
+    }
+    if (!isStructuredStateCommitFile(commit.value)) {
+      return { valid: false, reason: 'Structured state commit file has an invalid shape', mode: 'structured' };
+    }
+    if (commit.value.layoutVersion > COMPASS_LAYOUT_VERSION) {
+      return {
+        valid: false,
+        reason: `Structured state commit file is newer than supported: ${String(commit.value.layoutVersion)}`,
+        mode: 'structured'
+      };
+    }
+    return undefined;
+  }
+
+  /** 校验单个结构化状态文件：JSON 合法性 + 结构形状守卫。返回 undefined 表示校验通过 */
+  private validateStructuredFile(
+    filePath: string,
+    text: string,
+    isValidShape: (value: unknown) => boolean,
+    shapeReason: string
+  ): SettingsSnapshotValidationResult | undefined {
+    const parsed = this.parseJsonFileText(filePath, text);
+    if (!parsed.valid) {
+      return { valid: false, reason: parsed.reason, mode: 'structured' };
+    }
+    if (!isValidShape(parsed.value)) {
+      return { valid: false, reason: shapeReason, mode: 'structured' };
+    }
+    return undefined;
+  }
+
+  /** 校验 legacy 单文件状态：JSON 合法性 + Record 形状。返回 undefined 表示校验通过 */
+  private validateLegacyStateFile(filePath: string, text: string): SettingsSnapshotValidationResult | undefined {
+    const legacyState = this.parseJsonFileText(filePath, text);
+    if (!legacyState.valid) {
+      return { valid: false, reason: legacyState.reason, mode: 'legacy' };
+    }
+    if (!isRecord(legacyState.value)) {
+      return { valid: false, reason: 'Legacy compass state file has an invalid shape', mode: 'legacy' };
+    }
+    return undefined;
+  }
+
+  /** 校验 API keys 文件：JSON 合法性 + 字符串键值形状。返回 undefined 表示校验通过 */
+  private validateApiKeysFile(
+    filePath: string,
+    text: string,
+    shapeReason: string,
+    mode: SettingsSnapshotMode
+  ): SettingsSnapshotValidationResult | undefined {
+    const parsed = this.parseJsonFileText(filePath, text);
+    if (!parsed.valid) {
+      return { valid: false, reason: parsed.reason, mode };
+    }
+    if (!isStringMap(parsed.value)) {
+      return { valid: false, reason: shapeReason, mode };
+    }
+    return undefined;
   }
 
   public getKvCompat(key: string, stateStoreKey: string, providerApiKeysStoreKey: string): string | undefined {

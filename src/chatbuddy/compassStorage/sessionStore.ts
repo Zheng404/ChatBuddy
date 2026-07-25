@@ -43,6 +43,9 @@ import {
 /** 内存中保留的最大会话数量（LRU 淘汰） */
 const MAX_SESSIONS_IN_MEMORY = 50;
 
+/** 搜索索引 token 数上限，超过时剔除低频 token 以控制内存（极端多会话场景） */
+const MAX_SEARCH_INDEX_TOKENS = 200_000;
+
 /**
  * 原子追加的字节阈值。超过此阈值的追加写入会降级为全量重写，
  * 避免多 IDE 并发追加时 JSONL 行交错损坏会话文件。
@@ -98,12 +101,23 @@ function mapLegacyMessageRow(row: Record<string, unknown>): ChatMessage {
 
 export class CompassSessionStore {
   private readonly sessionSummaries = new Map<string, SessionSummaryInternal>();
-  /** 使用 LRU 缓存限制内存中的会话消息数量，超出限制时自动淘汰最少使用的会话 */
-  private readonly sessionMessages = new LRUCache<string, ChatMessage[]>(MAX_SESSIONS_IN_MEMORY);
   /** 追踪待追加的消息（仅追加模式，不涉及编辑/删除） */
   private readonly pendingAppends = new Map<string, ChatMessage[]>();
   /** 追踪需要完整重写的会话（编辑、删除、清空等操作） */
   private readonly pendingRewrites = new Set<string>();
+  /**
+   * 使用 LRU 缓存限制内存中的会话消息数量，超出限制时自动淘汰最少使用的会话。
+   *
+   * 淘汰守卫：存在未持久化变更（pendingAppends/pendingRewrites）的脏会话不允许被淘汰。
+   * 脏会话的内存数据是权威版本（磁盘文件尚未包含这些变更），若被淘汰后从磁盘惰性重载，
+   * 会丢失未持久化的消息。全部会话均为脏会话时允许缓存超出容量（正确性优先于内存上限）。
+   */
+  private readonly sessionMessages = new LRUCache<string, ChatMessage[]>(
+    MAX_SESSIONS_IN_MEMORY,
+    (sessionId) => !this.pendingAppends.has(sessionId) && !this.pendingRewrites.has(sessionId)
+  );
+  /** 最近一次 load/persist 使用的存储路径，用于 LRU 淘汰后的消息惰性重载 */
+  private storagePaths?: CompassPaths;
   /** 索引级别脏标记（insert/rename/delete 等不触发 pendingAppends/Rewrites 但需要重写索引） */
   private indexDirty = false;
   /** 倒排搜索索引：token -> session IDs */
@@ -118,6 +132,7 @@ export class CompassSessionStore {
   private readonly corruptedSessionFiles = new Set<string>();
 
   public async load(paths: CompassPaths): Promise<void> {
+    this.storagePaths = paths;
     // 修复竞态窗口：先异步读取磁盘数据到临时结构，磁盘数据就绪后再操作内存。
     //
     // 原实现先 clear() 内存再 await 磁盘读取，在两者之间的异步窗口内，对已存在会话的
@@ -165,10 +180,13 @@ export class CompassSessionStore {
     this.pendingRewrites.clear();
     this.indexDirty = false;
 
+    // 完整消息集（覆盖所有会话，包括未装入 LRU 的），作为合并、搜索索引与 LRU 填充的数据源
+    const fullMessages = new Map<string, ChatMessage[]>();
+
     // 用磁盘数据填充内存
     for (const [sessionId, summary] of diskSummaries) {
       this.sessionSummaries.set(sessionId, summary);
-      this.sessionMessages.set(sessionId, diskMessages.get(sessionId) ?? []);
+      fullMessages.set(sessionId, diskMessages.get(sessionId) ?? []);
     }
 
     // 恢复内存中独有但磁盘上不存在的数据（新生成未 persist 的会话）
@@ -178,7 +196,7 @@ export class CompassSessionStore {
         // 磁盘上没有这个会话，保留内存中的完整版本
         const messages = savedMessages.get(sessionId) ?? [];
         this.sessionSummaries.set(sessionId, summary);
-        this.sessionMessages.set(sessionId, messages);
+        fullMessages.set(sessionId, messages);
         // 标记为需要完整重写（因为它还没被 persist 到磁盘）
         this.pendingRewrites.add(sessionId);
       } else {
@@ -192,35 +210,13 @@ export class CompassSessionStore {
           this.pendingAppends.delete(sessionId);
         }
 
-        // 当会话因本地元数据更新被标记为 pendingRewrites 时，appendMessage 不会写入
-        // pendingAppends，导致本地新增的消息可能不在 pendingAppends 中。
-        // 此处将磁盘消息与 reload 前的内存消息合并（按 ID 去重），确保不丢失数据。
-        if (this.pendingRewrites.has(sessionId) && !savedAppends.has(sessionId)) {
-          const savedMsgs = savedMessages.get(sessionId);
-          if (savedMsgs && savedMsgs.length > 0) {
-            const diskMsgs = this.sessionMessages.get(sessionId) ?? [];
-            const existingIds = new Set(diskMsgs.map((m) => m.id));
-            let hasNew = false;
-            for (const msg of savedMsgs) {
-              if (!existingIds.has(msg.id)) {
-                diskMsgs.push(msg);
-                existingIds.add(msg.id);
-                hasNew = true;
-              }
-            }
-            if (hasNew) {
-              this.sessionMessages.set(sessionId, diskMsgs);
-              diskSummary.messageCount = diskMsgs.length;
-              diskSummary.preview = buildPreview(diskMsgs);
-            }
-          }
-        }
+        this.mergeSavedMessagesIntoDisk(sessionId, savedMessages, savedAppends, fullMessages, diskSummary);
       }
     }
 
     // 恢复本地未持久化的追加消息（通过 message id 去重）
     for (const [sessionId, pendingMessages] of savedAppends) {
-      const existingMessages = this.sessionMessages.get(sessionId);
+      const existingMessages = fullMessages.get(sessionId);
       if (!existingMessages) {
         // 会话可能已被其他 IDE 删除，跳过
         continue;
@@ -246,15 +242,62 @@ export class CompassSessionStore {
 
     // 恢复需要重写的会话标记
     for (const sessionId of savedRewrites) {
-      if (this.sessionMessages.has(sessionId)) {
+      if (fullMessages.has(sessionId)) {
         this.pendingRewrites.add(sessionId);
       }
     }
 
-    this.rebuildSearchIndex();
+    // 将消息装入 LRU：按更新时间升序插入，最旧的干净会话优先淘汰。
+    // 脏会话受淘汰守卫保护始终驻留内存（其磁盘文件尚未包含未持久化变更）。
+    const sessionIdsByUpdatedAt = [...this.sessionSummaries.values()]
+      .sort((a, b) => a.updatedAt - b.updatedAt)
+      .map((summary) => summary.id);
+    for (const sessionId of sessionIdsByUpdatedAt) {
+      this.sessionMessages.set(sessionId, fullMessages.get(sessionId) ?? []);
+    }
+
+    // 搜索索引必须覆盖全部会话（包括未装入 LRU 的），否则搜索会静默遗漏被淘汰的会话
+    this.rebuildSearchIndex(fullMessages);
+  }
+
+  /**
+   * 当会话因本地元数据更新被标记为 pendingRewrites 时，appendMessage 不会写入
+   * pendingAppends，导致本地新增的消息可能不在 pendingAppends 中。
+   * 此处将磁盘消息与 reload 前的内存消息合并（按 ID 去重），确保不丢失数据。
+   */
+  private mergeSavedMessagesIntoDisk(
+    sessionId: string,
+    savedMessages: Map<string, ChatMessage[]>,
+    savedAppends: Map<string, ChatMessage[]>,
+    fullMessages: Map<string, ChatMessage[]>,
+    diskSummary: SessionSummaryInternal
+  ): void {
+    if (!this.pendingRewrites.has(sessionId) || savedAppends.has(sessionId)) {
+      return;
+    }
+    const savedMsgs = savedMessages.get(sessionId);
+    if (!savedMsgs || savedMsgs.length === 0) {
+      return;
+    }
+    const diskMsgs = fullMessages.get(sessionId) ?? [];
+    const existingIds = new Set(diskMsgs.map((m) => m.id));
+    let hasNew = false;
+    for (const msg of savedMsgs) {
+      if (!existingIds.has(msg.id)) {
+        diskMsgs.push(msg);
+        existingIds.add(msg.id);
+        hasNew = true;
+      }
+    }
+    if (hasNew) {
+      fullMessages.set(sessionId, diskMsgs);
+      diskSummary.messageCount = diskMsgs.length;
+      diskSummary.preview = buildPreview(diskMsgs);
+    }
   }
 
   public async persist(paths: CompassPaths): Promise<void> {
+    this.storagePaths = paths;
     const indexPayload: CompassIndexFile = {
       sessions: [...this.sessionSummaries.values()]
         .map((summary) => normalizeSummary(summary, nowTs()))
@@ -281,6 +324,12 @@ export class CompassSessionStore {
       const hasPendingAppends = this.pendingAppends.has(sessionId);
       const needsRewrite = this.pendingRewrites.has(sessionId);
 
+      // 干净会话（无待追加/待重写）跳过写入：磁盘文件已是最新。
+      // 这同时避免了会话消息被 LRU 淘汰后，用空数组全量覆盖磁盘文件导致的数据丢失。
+      if (!hasPendingAppends && !needsRewrite) {
+        continue;
+      }
+
       if (hasPendingAppends && !needsRewrite) {
         // 仅追加新消息（高效路径）
         const pendingMessages = this.pendingAppends.get(sessionId) ?? [];
@@ -294,8 +343,10 @@ export class CompassSessionStore {
           // 共享存储模式下，追加超过 PIPE_BUF（macOS 512 / Linux 4096 字节）的内容不保证原子性。
           // 降级为全量重写，避免多 IDE 并发追加导致 JSONL 行交错。
           if (Buffer.byteLength(content, 'utf-8') > ATOMIC_APPEND_THRESHOLD) {
-            // 降级：将所有消息（现有 + 新追加）全量重写
-            const messages = (this.sessionMessages.get(sessionId) ?? []).map((message) =>
+            // 降级：将所有消息（现有 + 新追加）全量重写。
+            // 使用 ensureSessionMessages 保证拿到完整消息（LRU 淘汰后会从磁盘惰性重载），
+            // 避免用不完整的内存数据覆盖磁盘文件。
+            const messages = (await this.ensureSessionMessages(sessionId)).map((message) =>
               normalizeMessageInput(message, nowTs())
             );
             const allMessagesForPersist = await this.extractImagesToFiles(messages, paths, sessionId);
@@ -306,8 +357,11 @@ export class CompassSessionStore {
           }
         }
       } else {
-        // 完整重写（新会话、编辑、删除、清空等）
-        const messages = (this.sessionMessages.get(sessionId) ?? []).map((message) =>
+        // 完整重写（新会话、编辑、删除、清空等）。
+        // 必须使用 ensureSessionMessages 而非直接读缓存：仅改元数据的会话（如重命名）
+        // 可能已被 LRU 淘汰，直接读缓存会得到空数组并清空磁盘文件；
+        // ensure 会从磁盘惰性重载完整消息，保证重写不丢数据。
+        const messages = (await this.ensureSessionMessages(sessionId)).map((message) =>
           normalizeMessageInput(message, nowTs())
         );
         const messagesForPersist = await this.extractImagesToFiles(messages, paths, sessionId);
@@ -529,7 +583,7 @@ export class CompassSessionStore {
       .map((summary) => cloneSummary(summary));
   }
 
-  public searchSessionIdsByContent(assistantId: string, keyword: string): string[] {
+  public async searchSessionIdsByContent(assistantId: string, keyword: string): Promise<string[]> {
     const normalizedKeyword = toStringValue(keyword).trim().toLowerCase();
     if (!normalizedKeyword) {
       return [];
@@ -579,13 +633,14 @@ export class CompassSessionStore {
     return filtered;
   }
 
-  private fallbackSearch(assistantId: string, keyword: string): string[] {
+  private async fallbackSearch(assistantId: string, keyword: string): Promise<string[]> {
     const sessionIds: string[] = [];
     for (const summary of this.sessionSummaries.values()) {
       if (summary.assistantId !== assistantId) {
         continue;
       }
-      const messages = this.sessionMessages.get(summary.id) ?? [];
+      // 使用 ensureSessionMessages 覆盖被 LRU 淘汰的会话（从磁盘惰性重载），避免搜索静默遗漏
+      const messages = await this.ensureSessionMessages(summary.id);
       if (messages.some((message) => toStringValue(message.content).toLowerCase().includes(keyword))) {
         sessionIds.push(summary.id);
       }
@@ -626,12 +681,41 @@ export class CompassSessionStore {
     }
   }
 
-  private rebuildSearchIndex(): void {
+  /**
+   * 重建倒排搜索索引。
+   *
+   * 默认以内存缓存（LRU）为数据源；调用方可传入完整消息集（如 load() 的 fullMessages），
+   * 确保索引覆盖未装入 LRU 的会话，避免搜索静默遗漏被淘汰的会话。
+   */
+  private rebuildSearchIndex(source?: Map<string, ChatMessage[]>): void {
     this.searchIndex.clear();
-    for (const [sessionId, messages] of this.sessionMessages.entries()) {
+    const entries: Iterable<[string, ChatMessage[]]> = source ?? this.sessionMessages.entries();
+    for (const [sessionId, messages] of entries) {
       for (const message of messages) {
         this.indexMessage(sessionId, message);
       }
+    }
+    this.pruneLowFrequencyTokens();
+  }
+
+
+  /**
+   * 内存保护：token 数超过 MAX_SEARCH_INDEX_TOKENS 时，剔除仅出现在单个会话的低频 token，
+   * 保留高频搜索能力。极端多会话（数千+）场景下限制索引内存占用，主流搜索不受影响。
+   */
+  private pruneLowFrequencyTokens(): void {
+    if (this.searchIndex.size <= MAX_SEARCH_INDEX_TOKENS) {
+      return;
+    }
+    let removed = 0;
+    for (const [token, sessions] of this.searchIndex) {
+      if (sessions.size <= 1) {
+        this.searchIndex.delete(token);
+        removed++;
+      }
+    }
+    if (removed > 0) {
+      console.warn(`[Compass] Search index exceeded ${MAX_SEARCH_INDEX_TOKENS} tokens; pruned ${removed} low-frequency tokens to bound memory.`);
     }
   }
 
@@ -648,7 +732,7 @@ export class CompassSessionStore {
     return sessions.length > 0 ? sessions[0] : undefined;
   }
 
-  public getSessionDetailById(sessionId: string): ChatSessionDetail | undefined {
+  public async getSessionDetailById(sessionId: string): Promise<ChatSessionDetail | undefined> {
     const summary = this.sessionSummaries.get(sessionId);
     if (!summary) {
       return undefined;
@@ -656,7 +740,7 @@ export class CompassSessionStore {
     return this.buildDetail(summary);
   }
 
-  public getSessionDetail(assistantId: string, sessionId: string): ChatSessionDetail | undefined {
+  public async getSessionDetail(assistantId: string, sessionId: string): Promise<ChatSessionDetail | undefined> {
     const summary = this.sessionSummaries.get(sessionId);
     if (!summary || summary.assistantId !== assistantId) {
       return undefined;
@@ -713,15 +797,15 @@ export class CompassSessionStore {
     return true;
   }
 
-  public appendMessage(assistantId: string, sessionId: string, message: ChatMessage, updatedAt: number): boolean {
+  public async appendMessage(assistantId: string, sessionId: string, message: ChatMessage, updatedAt: number): Promise<boolean> {
     if (!this.sessionExists(assistantId, sessionId)) {
       return false;
     }
     const normalized = normalizeMessageInput(cloneMessage(message), nowTs());
-    const messages = this.ensureSessionMessages(sessionId);
+    const messages = await this.ensureSessionMessages(sessionId);
     messages.push(normalized);
     this.indexMessage(sessionId, normalized);
-    this.updateSummaryFromMessages(sessionId, updatedAt);
+    await this.updateSummaryFromMessages(sessionId, updatedAt);
 
     // 追踪待追加的消息（仅追加模式）
     const pending = this.pendingAppends.get(sessionId);
@@ -733,17 +817,17 @@ export class CompassSessionStore {
     return true;
   }
 
-  public updateLastAssistantMessage(
+  public async updateLastAssistantMessage(
     assistantId: string,
     sessionId: string,
     updater: (current: ChatMessage | undefined) => ChatMessage,
     updatedAt: number
-  ): boolean {
+  ): Promise<boolean> {
     if (!this.sessionExists(assistantId, sessionId)) {
       return false;
     }
 
-    const messages = this.ensureSessionMessages(sessionId);
+    const messages = await this.ensureSessionMessages(sessionId);
     let targetIndex = -1;
     for (let index = messages.length - 1; index >= 0; index -= 1) {
       if (messages[index].role === 'assistant') {
@@ -764,11 +848,11 @@ export class CompassSessionStore {
     this.pendingRewrites.add(sessionId);
     this.pendingAppends.delete(sessionId);
     this.reindexSession(sessionId);
-    this.updateSummaryFromMessages(sessionId, updatedAt);
+    await this.updateSummaryFromMessages(sessionId, updatedAt);
     return true;
   }
 
-  public truncateMessages(assistantId: string, sessionId: string, keepCount: number, updatedAt: number): boolean {
+  public async truncateMessages(assistantId: string, sessionId: string, keepCount: number, updatedAt: number): Promise<boolean> {
     if (!Number.isFinite(keepCount) || keepCount < 0) {
       return false;
     }
@@ -776,22 +860,22 @@ export class CompassSessionStore {
       return false;
     }
     const normalizedKeepCount = Math.floor(keepCount);
-    const messages = this.ensureSessionMessages(sessionId);
+    const messages = await this.ensureSessionMessages(sessionId);
     if (messages.length > normalizedKeepCount) {
       messages.splice(normalizedKeepCount);
     }
     this.pendingRewrites.add(sessionId);
     this.pendingAppends.delete(sessionId);
     this.reindexSession(sessionId);
-    this.updateSummaryFromMessages(sessionId, updatedAt);
+    await this.updateSummaryFromMessages(sessionId, updatedAt);
     return true;
   }
 
-  public truncateMessagesAfter(assistantId: string, sessionId: string, messageId: string, updatedAt: number): boolean {
+  public async truncateMessagesAfter(assistantId: string, sessionId: string, messageId: string, updatedAt: number): Promise<boolean> {
     if (!this.sessionExists(assistantId, sessionId)) {
       return false;
     }
-    const messages = this.ensureSessionMessages(sessionId);
+    const messages = await this.ensureSessionMessages(sessionId);
     const targetIndex = messages.findIndex((message) => message.id === messageId);
     if (targetIndex < 0) {
       return false;
@@ -800,15 +884,15 @@ export class CompassSessionStore {
     this.pendingRewrites.add(sessionId);
     this.pendingAppends.delete(sessionId);
     this.reindexSession(sessionId);
-    this.updateSummaryFromMessages(sessionId, updatedAt);
+    await this.updateSummaryFromMessages(sessionId, updatedAt);
     return true;
   }
 
-  public deleteMessage(assistantId: string, sessionId: string, messageId: string, updatedAt: number): boolean {
+  public async deleteMessage(assistantId: string, sessionId: string, messageId: string, updatedAt: number): Promise<boolean> {
     if (!this.sessionExists(assistantId, sessionId)) {
       return false;
     }
-    const messages = this.ensureSessionMessages(sessionId);
+    const messages = await this.ensureSessionMessages(sessionId);
     const targetIndex = messages.findIndex((message) => message.id === messageId);
     if (targetIndex < 0) {
       return false;
@@ -817,7 +901,7 @@ export class CompassSessionStore {
     this.pendingRewrites.add(sessionId);
     this.pendingAppends.delete(sessionId);
     this.reindexSession(sessionId);
-    this.updateSummaryFromMessages(sessionId, updatedAt);
+    await this.updateSummaryFromMessages(sessionId, updatedAt);
     return true;
   }
 
@@ -900,8 +984,9 @@ export class CompassSessionStore {
    * Updates the in-memory message with loaded base64 data.
    */
   public async loadMessageImages(sessionId: string, messageId: string, paths: CompassPaths): Promise<ChatMessage['images']> {
-    const messages = this.sessionMessages.get(sessionId);
-    if (!messages) { return undefined; }
+    if (!this.sessionSummaries.has(sessionId)) { return undefined; }
+    // 使用 ensureSessionMessages 覆盖被 LRU 淘汰的会话（从磁盘惰性重载）
+    const messages = await this.ensureSessionMessages(sessionId);
     const message = messages.find(m => m.id === messageId);
     if (!message?.images) { return undefined; }
 
@@ -1002,43 +1087,43 @@ export class CompassSessionStore {
     }
   }
 
-  public listAllSessions(): ChatSessionDetail[] {
-    return [...this.sessionSummaries.values()]
+  public async listAllSessions(): Promise<ChatSessionDetail[]> {
+    const sorted = [...this.sessionSummaries.values()]
       .sort((a, b) => {
         const byCreatedAt = a.createdAt - b.createdAt;
         if (byCreatedAt !== 0) {
           return byCreatedAt;
         }
         return a.id.localeCompare(b.id);
-      })
-      .map((summary) => this.buildDetail(summary));
+      });
+    return Promise.all(sorted.map((summary) => this.buildDetail(summary)));
   }
 
-  public clearSessionMessages(assistantId: string, sessionId: string, updatedAt: number): boolean {
+  public async clearSessionMessages(assistantId: string, sessionId: string, updatedAt: number): Promise<boolean> {
     if (!this.sessionExists(assistantId, sessionId)) {
       return false;
     }
-    const messages = this.ensureSessionMessages(sessionId);
+    const messages = await this.ensureSessionMessages(sessionId);
     const next = messages.filter((message) => message.role === 'system');
     this.sessionMessages.set(sessionId, next);
     this.pendingRewrites.add(sessionId);
     this.pendingAppends.delete(sessionId);
     this.reindexSession(sessionId);
-    this.updateSummaryFromMessages(sessionId, updatedAt);
+    await this.updateSummaryFromMessages(sessionId, updatedAt);
     return true;
   }
 
-  public updateMessage(
+  public async updateMessage(
     assistantId: string,
     sessionId: string,
     messageId: string,
     newContent: string,
     updatedAt: number
-  ): boolean {
+  ): Promise<boolean> {
     if (!this.sessionExists(assistantId, sessionId)) {
       return false;
     }
-    const messages = this.ensureSessionMessages(sessionId);
+    const messages = await this.ensureSessionMessages(sessionId);
     const target = messages.find((message) => message.id === messageId);
     if (!target) {
       return false;
@@ -1047,7 +1132,7 @@ export class CompassSessionStore {
     this.pendingRewrites.add(sessionId);
     this.pendingAppends.delete(sessionId);
     this.reindexSession(sessionId);
-    this.updateSummaryFromMessages(sessionId, updatedAt);
+    await this.updateSummaryFromMessages(sessionId, updatedAt);
     return true;
   }
 
@@ -1076,6 +1161,9 @@ export class CompassSessionStore {
       }
       this.sessionSummaries.set(summary.id, summary);
       this.sessionMessages.set(summary.id, []);
+      // 提前标记为待重写：迁移会话均为脏数据，受 LRU 淘汰守卫保护，
+      // 防止会话数超过内存上限时消息在填充期间被淘汰
+      this.pendingRewrites.add(summary.id);
     }
 
     for (const row of messageRows) {
@@ -1092,16 +1180,14 @@ export class CompassSessionStore {
       const messages = this.sessionMessages.get(sessionId) ?? [];
       summary.messageCount = messages.length;
       summary.preview = buildPreview(messages);
-      // 标记所有迁移的会话为需要完整重写
-      this.pendingRewrites.add(sessionId);
     }
 
     this.rebuildSearchIndex();
     this.indexDirty = true;
   }
 
-  private buildDetail(summary: SessionSummaryInternal): ChatSessionDetail {
-    const messages = this.ensureSessionMessages(summary.id).map((message) => cloneMessage(message));
+  private async buildDetail(summary: SessionSummaryInternal): Promise<ChatSessionDetail> {
+    const messages = (await this.ensureSessionMessages(summary.id)).map((message) => cloneMessage(message));
     return {
       id: summary.id,
       assistantId: summary.assistantId,
@@ -1113,22 +1199,39 @@ export class CompassSessionStore {
     };
   }
 
-  private ensureSessionMessages(sessionId: string): ChatMessage[] {
+  private async ensureSessionMessages(sessionId: string): Promise<ChatMessage[]> {
     const existing = this.sessionMessages.get(sessionId);
     if (existing) {
       return existing;
+    }
+    // LRU 淘汰后的惰性重载：干净会话的磁盘文件是完整权威数据，异步读回内存。
+    // 脏会话受淘汰守卫保护不会走到这里（其内存数据必须保持权威，磁盘尚未持久化）。
+    // 若直接返回空数组，后续的编辑/截断/persist 全量重写会基于不完整数据覆盖磁盘，造成数据丢失。
+    const summary = this.sessionSummaries.get(sessionId);
+    if (summary && this.storagePaths) {
+      const reloaded = await this.readSessionMessages(
+        getSessionFilePath(this.storagePaths, summary.assistantId, sessionId)
+      );
+      this.sessionMessages.set(sessionId, reloaded);
+      return reloaded;
     }
     const created: ChatMessage[] = [];
     this.sessionMessages.set(sessionId, created);
     return created;
   }
 
-  private updateSummaryFromMessages(sessionId: string, updatedAt: number): void {
+  /**
+   * `readSessionMessages` 的同步变体，用于 LRU 淘汰后的惰性重载。
+   *
+   * 损坏行处理与异步版本一致（跳过 + error 日志 + 标记 corruptedSessionFiles），
+   * 但不写 sidecar 文件（保持同步路径轻量，sidecar 会在下次异步加载时生成）。
+   */
+  private async updateSummaryFromMessages(sessionId: string, updatedAt: number): Promise<void> {
     const summary = this.sessionSummaries.get(sessionId);
     if (!summary) {
       return;
     }
-    const messages = this.ensureSessionMessages(sessionId);
+    const messages = await this.ensureSessionMessages(sessionId);
     summary.updatedAt = updatedAt;
     summary.messageCount = messages.length;
     summary.preview = buildPreview(messages);
