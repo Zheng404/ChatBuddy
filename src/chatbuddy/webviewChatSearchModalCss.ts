@@ -1,9 +1,10 @@
 /**
  * 聊天面板搜索与模态框样式。
  *
- * 包含：search-bar、search-highlight、modal、raw-reasoning-block、confirm。
+ * 包含：search-bar、search-highlight、raw-reasoning-block、confirm。
+ * Modal 基础样式统一由 webviewModalTheme.ts / MODAL_CSS 提供，
+ * 本文件不再重复引入 SHARED_MODAL_STYLE。
  */
-import { SHARED_MODAL_STYLE } from './webviewModalTheme';
 
 export function getWebviewChatSearchModalCss(): string {
   return `
@@ -34,11 +35,17 @@ export function getWebviewChatSearchModalCss(): string {
         padding: 9px 10px;
         font-size: 13px;
         outline: none;
-        font-family: var(--font-sans);
+        font-family: var(--vscode-font-family);
+        transition: border-color var(--duration-fast) ease, box-shadow var(--duration-fast) ease;
       }
 
       .search-input:focus {
-        border-color: var(--accent);
+        border-color: var(--focus-border);
+        box-shadow: 0 0 0 1px var(--focus-border);
+      }
+
+      .search-input::placeholder {
+        color: var(--placeholder-fg);
       }
 
       .search-count {
@@ -46,7 +53,7 @@ export function getWebviewChatSearchModalCss(): string {
         color: var(--muted);
         min-width: 40px;
         text-align: center;
-        font-family: var(--font-sans);
+        font-family: var(--vscode-font-family);
       }
 
       .search-nav-btn {
@@ -67,18 +74,16 @@ export function getWebviewChatSearchModalCss(): string {
       }
 
       mark.search-highlight {
-        background: #f0c04080;
+        background: var(--color-search-highlight);
         color: inherit;
         border-radius: var(--radius-sm);
         padding: 0 1px;
       }
 
       mark.search-highlight.active {
-        background: #f0a020c0;
+        background: var(--color-search-highlight-active);
         color: #000;
       }
-
-${SHARED_MODAL_STYLE}
 
       .raw-reasoning-block { margin:0 0 12px;border:1px solid var(--border);border-radius:var(--radius-md);background:var(--code-bg);overflow:hidden }
       .raw-reasoning-block summary { cursor:pointer;user-select:none;list-style:none;padding:6px 10px;font-size:12px;color:var(--muted);display:flex;align-items:center;gap:4px;font-family:"Cascadia Code","JetBrains Mono",monospace }

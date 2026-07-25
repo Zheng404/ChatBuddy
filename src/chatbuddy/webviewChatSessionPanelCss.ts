@@ -23,7 +23,7 @@ export function getWebviewChatSessionPanelCss(): string {
   display: flex;
   flex-direction: column;
   transform: translateX(0);
-  transition: transform 0.2s ease;
+  transition: transform var(--duration-normal) ease;
   box-shadow: 2px 0 12px rgba(0, 0, 0, 0.15);
 }
 
@@ -274,42 +274,14 @@ export function getWebviewChatSessionPanelCss(): string {
   background: transparent;
 }
 
-.session-panel-action-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  padding: 0;
-  border: none;
-  background: transparent;
-  color: var(--fg);
-  font-family: codicon, var(--vscode-font-family);
-  font-size: 14px;
-  cursor: pointer;
-  border-radius: var(--radius-sm);
-  transition: background var(--duration-normal) ease, color var(--duration-normal) ease;
-}
+      .session-panel-count {
+        font-size: 11px;
+        color: var(--muted);
+        font-weight: normal;
+        margin-left: 4px;
+      }
 
-.session-panel-action-btn:hover {
-  background-color: var(--vscode-toolbar-hoverBackground, var(--vscode-list-hoverBackground));
-  color: var(--fg);
-}
-
-.session-panel-action-btn-danger:hover {
-  background-color: var(--vscode-inputValidation-errorBackground, var(--vscode-list-hoverBackground));
-  color: var(--vscode-errorForeground, var(--fg));
-}
-
-/* ─── 会话数量统计 ─────────────────────────────────────────────── */
-.session-panel-count {
-  font-size: 11px;
-  color: var(--muted);
-  font-weight: normal;
-  margin-left: 4px;
-}
-
-/* ─── 右键菜单 ─────────────────────────────────────────────── */
+      /* ─── 右键菜单 ─────────────────────────────────────────────── */
 .context-menu {
   position: fixed;
   z-index: 9999;

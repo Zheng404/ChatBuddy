@@ -10,18 +10,22 @@ export { SHARED_TOAST_STYLE };
 
 /** Shared toast JS function (call `showToast(message, tone)` from webview scripts). */
 export function getToastScript(): string {
+  // 通过 getElementById 解析 toast 容器，使本脚本同时适用于
+  // 聊天/设置 WebView 与侧边栏 Webview（消除重复实现）
   return `
     var _toastTimers = [];
     function showToast(message, tone) {
       tone = tone || 'info';
       var text = String(message || '').trim();
       if (!text) { return; }
+      var toastStack = document.getElementById('toastStack');
+      if (!toastStack) { return; }
       var toast = document.createElement('div');
       toast.className = 'toast ' + (tone === 'success' || tone === 'error' ? tone : 'info');
       toast.textContent = text;
-      dom.toastStack.appendChild(toast);
-      while (dom.toastStack.children.length > 4) {
-        dom.toastStack.removeChild(dom.toastStack.firstElementChild);
+      toastStack.appendChild(toast);
+      while (toastStack.children.length > 4) {
+        toastStack.removeChild(toastStack.firstElementChild);
       }
       var timer = window.setTimeout(function() {
         toast.remove();
@@ -43,10 +47,10 @@ export function getToastScript(): string {
  * - 点击取消、backdrop、按 Escape 返回 false
  * - 返回 Promise<boolean>
  *
- * 自包含样式：脚本首次执行时注入一个 `<style>` 块（使用 VS Code CSS 变量），
- * 不依赖各 webview 是否已加载 SHARED_MODAL_STYLE，真正做到「注入即用」。
+ * 依赖：宿主 WebView 必须已加载 SHARED_MODAL_STYLE（由 MODAL_CSS 或
+ * settingsCenterStyles 注入），本脚本不再重复注入样式。
  *
- * options: { message, title?, actionLabel, cancelLabel?, actionBtnClass? }
+ * options: { message, title?, actionLabel, cancelLabel? }
  *
  * 注入后访问方式：
  * - 设置中心 / 聊天面板：全局函数 `openDangerModal(...)`
@@ -58,66 +62,6 @@ export function getDangerModalScript(): string {
       'use strict';
       if (window.__dangerModalInstalled) { return; }
       window.__dangerModalInstalled = true;
-
-      // 动态注入样式（仅一次），使用 VS Code CSS 变量适配三主题
-      if (!document.getElementById('__dangerModalStyle')) {
-        var styleEl = document.createElement('style');
-        styleEl.id = '__dangerModalStyle';
-        styleEl.textContent = [
-          '.danger-modal-backdrop {',
-          '  position: fixed; inset: 0;',
-          '  background: color-mix(in srgb, var(--vscode-editor-background, #1e1e1e) 52%, black 48%);',
-          '  display: flex; align-items: center; justify-content: center;',
-          '  padding: 24px; z-index: 10000;',
-          '  font-family: var(--vscode-font-family);',
-          '}',
-          '.danger-modal-card {',
-          '  width: min(440px, 100%);',
-          '  background: var(--vscode-editor-background, #1e1e1e);',
-          '  color: var(--vscode-editor-foreground, #cccccc);',
-          '  border: 1px solid var(--vscode-panel-border, rgba(128,128,128,0.35));',
-          '  border-radius: var(--radius-md, 8px);',
-          '  padding: 16px 18px;',
-          '  display: grid; gap: 12px;',
-          '  box-shadow: 0 4px 16px rgba(0,0,0,0.4);',
-          '}',
-          '.danger-modal-title {',
-          '  margin: 0; font-size: 14px; font-weight: 700;',
-          '}',
-          '.danger-modal-message {',
-          '  margin: 0; font-size: 13px; line-height: 1.55;',
-          '  color: var(--vscode-editor-foreground, #cccccc);',
-          '  white-space: pre-wrap; word-break: break-word;',
-          '}',
-          '.danger-modal-actions {',
-          '  display: flex; justify-content: flex-end; gap: 8px;',
-          '}',
-          '.danger-modal-btn {',
-          '  min-width: 84px; height: 28px; padding: 0 12px;',
-          '  border: 1px solid transparent; border-radius: var(--radius-sm, 4px);',
-          '  cursor: pointer; font-size: 13px;',
-          '  font-family: var(--vscode-font-family);',
-          '}',
-          '.danger-modal-cancel {',
-          '  background: var(--vscode-button-secondaryBackground, #3a3d41);',
-          '  color: var(--vscode-button-secondaryForeground, #ffffff);',
-          '  border-color: var(--vscode-contrastBorder, transparent);',
-          '}',
-          '.danger-modal-cancel:hover {',
-          '  background: var(--vscode-button-secondaryHoverBackground, #45494e);',
-          '}',
-          '.danger-modal-confirm {',
-          '  background: var(--vscode-errorBackground, #5a1d1d);',
-          '  color: var(--vscode-errorForeground, #f48771);',
-          '  border-color: var(--vscode-contrastBorder, transparent);',
-          '  font-weight: 600;',
-          '}',
-          '.danger-modal-confirm:hover {',
-          '  filter: brightness(1.15);',
-          '}'
-        ].join('\\n');
-        document.head.appendChild(styleEl);
-      }
 
       var activeResolver = null;
       var activeBackdrop = null;
@@ -166,38 +110,45 @@ export function getDangerModalScript(): string {
         if (activeResolver) { resolve(false); }
 
         var backdrop = document.createElement('div');
-        backdrop.className = 'danger-modal-backdrop';
+        backdrop.className = 'modal-backdrop visible';
 
         var card = document.createElement('div');
-        card.className = 'danger-modal-card';
+        card.className = 'modal-card';
         card.setAttribute('role', 'dialog');
         card.setAttribute('aria-modal', 'true');
 
         if (title) {
+          var header = document.createElement('div');
+          header.className = 'modal-header';
           var titleEl = document.createElement('h3');
-          titleEl.className = 'danger-modal-title';
+          titleEl.className = 'modal-title';
           titleEl.textContent = title;
-          card.appendChild(titleEl);
+          header.appendChild(titleEl);
+          card.appendChild(header);
         }
 
+        var body = document.createElement('div');
+        body.className = 'modal-body';
+
         var msgEl = document.createElement('p');
-        msgEl.className = 'danger-modal-message';
+        msgEl.className = 'modal-copy';
         // 用 textContent 写入，天然防 XSS；支持换行通过 white-space:pre-wrap 呈现
         msgEl.textContent = message;
-        card.appendChild(msgEl);
+        body.appendChild(msgEl);
+        card.appendChild(body);
 
         var actions = document.createElement('div');
-        actions.className = 'danger-modal-actions';
+        actions.className = 'modal-footer';
 
         var cancelBtn = document.createElement('button');
         cancelBtn.type = 'button';
-        cancelBtn.className = 'danger-modal-btn danger-modal-cancel';
+        cancelBtn.className = 'btn-secondary';
         cancelBtn.textContent = cancelLabel;
         cancelBtn.addEventListener('click', function () { resolve(false); });
 
         var confirmBtn = document.createElement('button');
         confirmBtn.type = 'button';
-        confirmBtn.className = 'danger-modal-btn danger-modal-confirm';
+        confirmBtn.className = 'btn-danger filled';
         confirmBtn.textContent = actionLabel;
         confirmBtn.addEventListener('click', function () { resolve(true); });
 

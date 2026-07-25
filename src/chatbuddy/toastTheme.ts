@@ -35,7 +35,7 @@ export const SHARED_TOAST_STYLE = `
       }
 
       .toast.error {
-        border-color: var(--vscode-inputValidation-errorBorder, #be1100);
+        border-color: var(--vscode-inputValidation-errorBorder, var(--color-error));
       }
 
       @keyframes toast-enter {

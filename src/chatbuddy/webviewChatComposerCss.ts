@@ -87,7 +87,7 @@ export function getWebviewChatComposerCss(): string {
         gap: 8px;
       }
 
-      .composer-toolbar .action-btn-icon {
+      .composer-toolbar .icon-button.padded {
         display: flex;
         align-items: center;
         justify-content: center;
@@ -100,12 +100,12 @@ export function getWebviewChatComposerCss(): string {
         transition: background var(--duration-normal) ease, color var(--duration-normal) ease;
       }
 
-      .composer-toolbar .action-btn-icon:hover {
+      .composer-toolbar .icon-button.padded:hover {
         background: var(--toolbar-hover);
         color: var(--fg);
       }
 
-      .composer-toolbar .action-btn-icon .codicon {
+      .composer-toolbar .icon-button.padded .codicon {
         font-size: 16px;
       }
 
@@ -166,28 +166,6 @@ export function getWebviewChatComposerCss(): string {
         gap: 8px;
       }
 
-      .send-group .btn-icon {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        border: none;
-        background: transparent;
-        color: var(--muted);
-        cursor: pointer;
-        padding: 6px;
-        border-radius: var(--radius-sm);
-        transition: background var(--duration-normal) ease, color var(--duration-normal) ease;
-      }
-
-      .send-group .btn-icon:hover {
-        background: var(--toolbar-hover);
-        color: var(--fg);
-      }
-
-      .send-group .btn-icon .codicon {
-        font-size: 18px;
-      }
-
       .send-group .btn-primary,
       .send-group .btn-stop {
         border-radius: var(--radius-md);
@@ -220,11 +198,34 @@ export function getWebviewChatComposerCss(): string {
         min-width: 120px;
         max-width: 320px;
         flex-shrink: 1;
-        border: 1px solid var(--input-border);
+      }
+
+      .model-select .custom-select-trigger {
+        min-height: 26px;
+        padding: 4px 8px;
         border-radius: var(--radius-md);
         background: var(--input-bg);
-        color: var(--input-fg);
-        padding: 4px 8px;
+        border-color: var(--input-border);
+      }
+
+      .model-select .custom-select-value,
+      .model-select .custom-select-placeholder {
+        font-size: 12px;
+      }
+
+      .model-select .custom-select-arrow {
+        width: 8px;
+        height: 5px;
+      }
+
+      .model-select .custom-select-dropdown {
+        max-height: 360px;
+        min-width: 220px;
+      }
+
+      .model-select .custom-select-option {
+        font-size: 12px;
+        padding: 6px 10px;
       }
 
       .temp-chip {

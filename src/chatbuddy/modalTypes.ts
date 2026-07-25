@@ -66,9 +66,11 @@ export interface ModalOptions {
   /** 输入框列表（用于输入 Modal） */
   inputs?: ModalInput[];
   /** 选择列表（用于选择 Modal） */
-  items?: Array<{ label: string; description?: string; value: string }>;
+  items?: Array<{ label: string; description?: string; value: string; icon?: string }>;
   /** 是否支持多选 */
   canSelectMany?: boolean;
+  /** 选择后立即确认，无需点击 OK 按钮 */
+  autoConfirm?: boolean;
   /** 是否显示关闭按钮 */
   showClose?: boolean;
   /** 是否为模态（点击遮罩不关闭） */
@@ -166,6 +168,8 @@ export interface ModalService {
       message?: string;
       placeholder?: string;
       canSelectMany?: boolean;
+      /** 选择后立即确认，无需点击 OK 按钮 */
+      autoConfirm?: boolean;
       /** 指定在哪个 WebView 中显示 */
       targetView?: string;
     }

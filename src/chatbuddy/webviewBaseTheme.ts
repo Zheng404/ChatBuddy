@@ -1,4 +1,6 @@
 import { SHARED_TOAST_STYLE } from './toastTheme';
+import { CUSTOM_SELECT_STYLE } from './customSelectCss';
+import { CUSTOM_TOGGLE_STYLE } from './customToggleCss';
 
 /**
  * Shared CSS custom properties and base reset styles used across all webview panels.
@@ -20,6 +22,13 @@ export const SHARED_WEBVIEW_BASE = `
     --button-bg: var(--vscode-button-background);
     --button-fg: var(--vscode-button-foreground);
     --button-hover: var(--vscode-button-hoverBackground);
+    --button-secondary-bg: var(--vscode-button-secondaryBackground, transparent);
+    --button-secondary-fg: var(--vscode-button-secondaryForeground, var(--fg));
+    --button-secondary-hover: var(--vscode-button-secondaryHoverBackground, var(--vscode-toolbar-hoverBackground));
+
+    --panel-bg: color-mix(in srgb, var(--bg) 92%, white 8%);
+    --panel-bg-strong: color-mix(in srgb, var(--bg) 86%, white 14%);
+    --accent: var(--vscode-focusBorder, var(--vscode-button-background));
 
     --radius-sm: 6px;
     --radius-md: 8px;
@@ -37,8 +46,26 @@ export const SHARED_WEBVIEW_BASE = `
     --color-info: #3b82f6;
     --color-warning: #f59e0b;
     --color-error: #be1100;
+    --color-error-hover: #991a0a;
     --color-muted: #6b7280;
     --color-purple: #a855f7;
+    --color-violet: #8b5cf6;
+    --color-cyan: #06b6d4;
+    --color-pink: #ec4899;
+    --color-search-highlight: #f0c04080;
+    --color-search-highlight-active: #f0a020c0;
+
+    /* VS Code semantic aliases for consistent component theming */
+    --focus-border: var(--vscode-focusBorder, #007fd4);
+    --hover-bg: var(--vscode-list-hoverBackground);
+    --selected-bg: var(--vscode-list-activeSelectionBackground);
+    --selected-fg: var(--vscode-list-activeSelectionForeground);
+    --toolbar-hover: var(--vscode-toolbar-hoverBackground);
+    --description-fg: var(--vscode-descriptionForeground);
+    --placeholder-fg: var(--vscode-input-placeholderForeground);
+    --icon-fg: var(--vscode-icon-foreground);
+    --border-color: var(--vscode-widget-border, var(--vscode-panel-border, var(--border)));
+    --accent-color: var(--vscode-textLink-foreground);
   }
 
   * {
@@ -104,6 +131,31 @@ export const SHARED_WEBVIEW_BASE = `
     text-align: center;
   }
 
+  .empty-state-card.with-icon {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+  }
+
+  .empty-state-card.with-icon .codicon {
+    font-size: 24px;
+    opacity: 0.4;
+  }
+
+  .empty-state-card .empty-state-title {
+    color: var(--fg);
+    font-size: 13px;
+    font-weight: 600;
+    margin: 0;
+  }
+
+  .empty-state-card .empty-state-body {
+    margin: 0;
+    line-height: 1.6;
+  }
+
   /* ── 共享 Pill / Badge ───────────────────────────── */
   .pill {
     border: 1px solid var(--border);
@@ -161,7 +213,7 @@ export const SHARED_WEBVIEW_BASE = `
   .cap-pill.active.cap-websearch { border-color: var(--color-info); color: var(--color-info); }
   .cap-pill.active.cap-tools { border-color: var(--color-warning); color: var(--color-warning); }
   .cap-pill.active.cap-json { border-color: var(--color-success); color: var(--color-success); }
-  .cap-pill.active.cap-parallel { border-color: #8b5cf6; color: #8b5cf6; }
+  .cap-pill.active.cap-parallel { border-color: var(--color-violet); color: var(--color-violet); }
 
   .kind-pill {
     border: 1px solid var(--border);
@@ -194,14 +246,81 @@ export const SHARED_WEBVIEW_BASE = `
   }
 
   .kind-pill.kind-embedding {
-    border-color: color-mix(in srgb, #06b6d4 50%, var(--border) 50%);
-    color: #06b6d4;
+    border-color: color-mix(in srgb, var(--color-cyan) 50%, var(--border) 50%);
+    color: var(--color-cyan);
   }
 
   .kind-pill.kind-rerank {
-    border-color: color-mix(in srgb, #ec4899 50%, var(--border) 50%);
-    color: #ec4899;
+    border-color: color-mix(in srgb, var(--color-pink) 50%, var(--border) 50%);
+    color: var(--color-pink);
   }
+
+  /* ── 共享卡片容器 ─────────────────────────────────── */
+  .card {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-xl);
+    padding: 16px;
+    background: color-mix(in srgb, var(--bg) 96%, white 4%);
+  }
+
+  .card.compact {
+    padding: 12px;
+  }
+
+  .card.flush {
+    padding: 0;
+  }
+
+  .card.interactive {
+    cursor: pointer;
+    transition: background var(--duration-normal) ease, border-color var(--duration-normal) ease;
+  }
+
+  .card.interactive:hover,
+  .card.interactive:focus-visible {
+    background: var(--panel-bg-strong, color-mix(in srgb, var(--bg) 88%, white 12%));
+    border-color: var(--accent);
+  }
+
+  /* ── 共享图标按钮 ─────────────────────────────────── */
+  .icon-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+    transition: background var(--duration-normal) ease, color var(--duration-normal) ease;
+  }
+
+  .icon-button:hover {
+    color: var(--fg);
+    background: var(--toolbar-hover);
+  }
+
+  .icon-button .codicon {
+    font-size: 16px;
+  }
+
+  .icon-button.padded {
+    width: auto;
+    height: auto;
+    padding: 6px;
+  }
+
+  .icon-button.danger:hover {
+    color: var(--vscode-errorForeground, var(--fg));
+    background: var(--vscode-inputValidation-errorBackground, var(--toolbar-hover));
+  }
+
+  ${CUSTOM_SELECT_STYLE}
+
+  ${CUSTOM_TOGGLE_STYLE}
 `;
 
 /** Re-export for convenience. */

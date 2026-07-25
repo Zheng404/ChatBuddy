@@ -112,20 +112,40 @@ export const MODAL_SCRIPT = `
         itemEl.className = 'modal-dialog-select-item';
         itemEl.dataset.value = item.value;
         itemEl.dataset.index = index;
-        var checkEl = document.createElement('span');
-        checkEl.className = 'codicon codicon-check modal-dialog-select-item-check';
-        itemEl.appendChild(checkEl);
+
+        // 图标（如果有）
+        if (item.icon) {
+          var iconEl = document.createElement('span');
+          iconEl.className = 'codicon codicon-' + item.icon;
+          iconEl.style.fontSize = '16px';
+          iconEl.style.opacity = '0.8';
+          iconEl.style.flexShrink = '0';
+          itemEl.appendChild(iconEl);
+        }
+
+        // 标签
         var labelEl = document.createElement('span');
         labelEl.className = 'modal-dialog-select-item-label';
         labelEl.textContent = item.label;
         itemEl.appendChild(labelEl);
+
+        // 描述（如果有）
         if (item.description) {
           var descEl = document.createElement('span');
           descEl.className = 'modal-dialog-select-item-description';
           descEl.textContent = item.description;
           itemEl.appendChild(descEl);
         }
-        itemEl.addEventListener('click', function() { chatbuddyHandleItemClick(item, itemEl, options.canSelectMany); });
+
+        itemEl.addEventListener('click', function() {
+          if (options.autoConfirm && !options.canSelectMany) {
+            // autoConfirm 单选模式：点击即确认
+            chatbuddySelectedValues = [item.value];
+            chatbuddyHandleButtonClick('ok');
+          } else {
+            chatbuddyHandleItemClick(item, itemEl, options.canSelectMany);
+          }
+        });
         el.selectList.appendChild(itemEl);
       });
     } else {
@@ -133,24 +153,46 @@ export const MODAL_SCRIPT = `
     }
 
     el.footer.innerHTML = '';
+    el.footer.style.display = ''; // 重置 footer 显示状态
     if (options.buttons && options.buttons.length > 0) {
       options.buttons.forEach(function(button) {
+        // 按钮（复用共享 .btn-* 原子类）
         var btnEl = document.createElement('button');
-        btnEl.className = 'modal-dialog-btn modal-dialog-btn-' + (button.type || 'secondary');
+        btnEl.className = 'btn-' + (button.type || 'secondary');
+        btnEl.type = 'button';
         btnEl.textContent = button.label;
         btnEl.dataset.value = button.value;
         btnEl.addEventListener('click', function() { chatbuddyHandleButtonClick(button.value); });
         el.footer.appendChild(btnEl);
       });
-    } else {
+    } else if (!options.autoConfirm) {
+      // 非 autoConfirm 模式下显示默认关闭按钮
       var closeBtn = document.createElement('button');
-      closeBtn.className = 'modal-dialog-btn modal-dialog-btn-secondary';
+      closeBtn.className = 'btn-secondary';
+      closeBtn.type = 'button';
       closeBtn.textContent = 'Close';
       closeBtn.addEventListener('click', function() { chatbuddyHandleButtonClick('close'); });
       el.footer.appendChild(closeBtn);
+    } else {
+      // autoConfirm 模式：显示取消按钮
+      el.footer.style.display = '';
+      var cancelBtn = document.createElement('button');
+      cancelBtn.className = 'btn-ghost';
+      cancelBtn.type = 'button';
+      cancelBtn.textContent = 'Cancel';
+      cancelBtn.addEventListener('click', function() { chatbuddyHandleButtonClick('close'); });
+      el.footer.appendChild(cancelBtn);
     }
 
-    el.closeBtn.style.display = options.showClose !== false ? 'flex' : 'none';
+    // 不显示 X 关闭按钮
+    el.closeBtn.style.display = 'none';
+
+    // 绑定 X 关闭按钮点击事件（只绑定一次）
+    if (!el.closeBtn._bound) {
+      el.closeBtn.addEventListener('click', function() { chatbuddyHandleButtonClick('close'); });
+      el.closeBtn._bound = true;
+    }
+
     el.overlay.classList.add('visible');
 
     el.overlay.removeEventListener('click', chatbuddyHandleOverlayClick);

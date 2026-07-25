@@ -321,50 +321,6 @@ export function getWebviewChatBaseCss(): string {
         color: var(--fg);
       }
 
-.message-action-btn {
-        border: 0;
-        border-radius: var(--radius-sm);
-        background: transparent;
-        color: var(--muted);
-        width: 22px;
-        height: 22px;
-        padding: 0;
-        cursor: pointer;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        transition: background var(--duration-normal) ease, color var(--duration-normal) ease;
-      }
-
-      .message-action-btn:hover {
-        color: var(--fg);
-        background: var(--toolbar-hover);
-      }
-
-      .action-btn-icon {
-        border: 0;
-        border-radius: var(--radius-sm);
-        background: transparent;
-        color: var(--muted);
-        width: 22px;
-        height: 22px;
-        padding: 0;
-        cursor: pointer;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        transition: background var(--duration-normal) ease, color var(--duration-normal) ease;
-      }
-
-      .action-btn-icon:hover {
-        color: var(--fg);
-        background: var(--toolbar-hover);
-      }
-
-      .action-btn-icon .codicon {
-        font-size: 16px;
-      }
-
       .codicon svg {
         width: 16px;
         height: 16px;
