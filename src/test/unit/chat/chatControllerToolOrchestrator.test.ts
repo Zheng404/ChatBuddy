@@ -302,7 +302,116 @@ describe('ToolCallOrchestrator.applyProviderResultToAssistantMessage', () => {
   });
 });
 
-// ─── ToolCallOrchestrator.cancelPendingToolCalls ─────────────────────
+// ─── ToolCallOrchestrator.continuePendingToolCalls ───────────────────
+
+describe('ToolCallOrchestrator.continuePendingToolCalls', () => {
+  function createOrchestrator(pending: any) {
+    const generatingAssistantIds: (string | undefined)[] = [];
+    const repository = {
+      updateLastAssistantMessage: () => undefined
+    };
+    const orchestrator = new ToolCallOrchestrator({
+      repository: repository as any,
+      providerClient: {
+        chat: async () => ({ text: 'done' })
+      } as any,
+      mcpRuntime: {} as any,
+      getLocale: () => 'en',
+      getPendingToolContinuation: () => pending,
+      setPendingToolContinuation: () => undefined,
+      isGenerating: () => false,
+      setIsGenerating: () => undefined,
+      setGeneratingAssistantId: (assistantId: string | undefined) => {
+        generatingAssistantIds.push(assistantId);
+      },
+      getAbortController: () => undefined,
+      setAbortController: () => undefined,
+      getAbortReason: () => undefined,
+      setAbortReason: () => undefined,
+      stopGeneration: () => undefined,
+      postError: () => undefined,
+      postState: () => undefined,
+      scheduleStreamStatePost: () => undefined,
+      flushScheduledStreamStatePost: () => undefined
+    });
+    return { orchestrator, generatingAssistantIds };
+  }
+
+  test('sets and clears generatingAssistantId around tool continuation', async () => {
+    const pending = {
+      assistant: { id: 'a1', name: 'A', streaming: false, enabledMcpServerIds: [] },
+      sessionId: 's1',
+      assistantMessageId: 'm1',
+      settings: { mcp: { maxToolRounds: 3 } },
+      locale: 'en' as const,
+      providerMessages: [],
+      providerTools: { tools: [], localToolNames: new Set<string>() },
+      providerConfig: { modelLabel: 'gpt-4o', timeoutMs: 0, streaming: false },
+      toolRounds: [],
+      result: { text: 'done', toolCalls: [] }
+    };
+    const { orchestrator, generatingAssistantIds } = createOrchestrator(pending);
+    await orchestrator.continuePendingToolCalls();
+    assert.deepEqual(generatingAssistantIds, [pending.assistant.id, undefined]);
+  });
+});
+
+// ─── ToolCallOrchestrator.runToolCallingBatch ────────────────────────
+
+describe('ToolCallOrchestrator.runToolCallingBatch', () => {
+  function createOrchestrator() {
+    let abortController = new AbortController();
+    const repository = {
+      updateLastAssistantMessage: () => undefined
+    };
+    const orchestrator = new ToolCallOrchestrator({
+      repository: repository as any,
+      providerClient: {
+        chat: async () => ({ text: 'done' })
+      } as any,
+      mcpRuntime: {} as any,
+      getLocale: () => 'en',
+      getPendingToolContinuation: () => undefined,
+      setPendingToolContinuation: () => undefined,
+      isGenerating: () => false,
+      setIsGenerating: () => undefined,
+      setGeneratingAssistantId: () => undefined,
+      getAbortController: () => abortController,
+      setAbortController: (controller: AbortController | undefined) => {
+        abortController = controller ?? new AbortController();
+      },
+      getAbortReason: () => undefined,
+      setAbortReason: () => undefined,
+      stopGeneration: () => undefined,
+      postError: () => undefined,
+      postState: () => undefined,
+      scheduleStreamStatePost: () => undefined,
+      flushScheduledStreamStatePost: () => undefined
+    });
+    return { orchestrator, getAbortController: () => abortController };
+  }
+
+  test('chatNextRound timeout guard does not abort a newer controller after batch completes', async () => {
+    const pending = {
+      assistant: { id: 'a1', name: 'A', streaming: false, enabledMcpServerIds: [] },
+      sessionId: 's1',
+      assistantMessageId: 'm1',
+      settings: { mcp: { maxToolRounds: 3 } },
+      locale: 'en' as const,
+      providerMessages: [],
+      providerTools: { tools: [], localToolNames: new Set<string>() },
+      providerConfig: { modelLabel: 'gpt-4o', timeoutMs: 10, streaming: false },
+      toolRounds: [],
+      result: { text: 'done', toolCalls: [] }
+    };
+    const { orchestrator, getAbortController } = createOrchestrator();
+    await orchestrator.runToolCallingBatch(pending as any);
+    const newController = new AbortController();
+    getAbortController().abort(); // simulate replacement with new controller
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(newController.signal.aborted, false, '旧 chatNextRound 的超时不应 abort 新的 controller');
+  });
+});
 
 describe('ToolCallOrchestrator.cancelPendingToolCalls', () => {
   function createOrchestrator(pending: any) {

@@ -132,7 +132,7 @@ test('initialize migrates legacy sqlite data into compass storage', async () => 
     assert.ok(summary);
     assert.equal(summary.title, 'Legacy Title');
 
-    const detail = storage.getSessionDetail('legacy-assistant', 'legacy-session');
+    const detail = await storage.getSessionDetail('legacy-assistant', 'legacy-session');
     assert.ok(detail);
     assert.equal(detail.messages.length, 1);
     assert.equal(detail.messages[0].content, 'Legacy hello');
@@ -269,7 +269,7 @@ test('initialize migrates legacy nested compass root into storage root', async (
 
       const migratedState = reloaded.readStateLite() as { selectedAssistantId?: string } | undefined;
       assert.equal(migratedState?.selectedAssistantId, 'assistant-root-migrate');
-      const detail = reloaded.getSessionDetail('assistant-root-migrate', 'session-root-migrate');
+      const detail = await reloaded.getSessionDetail('assistant-root-migrate', 'session-root-migrate');
       assert.ok(detail);
       assert.equal(detail.messages[0].content, 'legacy root');
     } finally {
@@ -301,7 +301,7 @@ test('initialize recovers from legacy sqlite when the current structured snapsho
 
       const migratedState = reloaded.readStateLite() as { selectedAssistantId?: string } | undefined;
       assert.equal(migratedState?.selectedAssistantId, 'legacy-assistant');
-      assert.equal(reloaded.getSessionDetail('legacy-assistant', 'legacy-session')?.messages[0].content, 'Legacy hello');
+      assert.equal((await reloaded.getSessionDetail('legacy-assistant', 'legacy-session'))?.messages[0].content, 'Legacy hello');
       assert.equal(fs.existsSync(path.join(tmpDir, 'chatbuddy.sqlite')), false);
     } finally {
       await reloaded.close();
@@ -359,7 +359,7 @@ test('getSessionDetailById returns inserted session', async () => {
     const session = makeSession('a1', 's1', [makeMessage('user', 'Hello')]);
     storage.insertSession(session, true);
 
-    const detail = storage.getSessionDetailById('s1');
+    const detail = await storage.getSessionDetailById('s1');
     assert.ok(detail);
     assert.equal(detail.id, 's1');
     assert.equal(detail.messages.length, 1);
@@ -373,7 +373,7 @@ test('getSessionDetailById returns inserted session', async () => {
 test('getSessionDetailById returns undefined for unknown session', async () => {
   const { storage, cleanup } = await createStorage();
   try {
-    assert.equal(storage.getSessionDetailById('nonexistent'), undefined);
+    assert.equal(await storage.getSessionDetailById('nonexistent'), undefined);
   } finally {
     await storage.close();
     cleanup();
@@ -386,11 +386,11 @@ test('searchSessionIdsByContent treats LIKE wildcards as literals', async () => 
     storage.insertSession(makeSession('a1', 's1', [makeMessage('user', 'value contains 100% match and under_score')]), true);
     storage.insertSession(makeSession('a1', 's2', [makeMessage('user', 'plain text only')]), true);
 
-    const percentMatches = storage.searchSessionIdsByContent('a1', '%');
+    const percentMatches = await storage.searchSessionIdsByContent('a1', '%');
     assert.equal(percentMatches.length, 1);
     assert.equal(percentMatches.includes('s1'), true);
 
-    const underscoreMatches = storage.searchSessionIdsByContent('a1', '_');
+    const underscoreMatches = await storage.searchSessionIdsByContent('a1', '_');
     assert.equal(underscoreMatches.length, 1);
     assert.equal(underscoreMatches.includes('s1'), true);
   } finally {
@@ -423,9 +423,9 @@ test('appendMessage adds a message to existing session', async () => {
     storage.insertSession(session, true);
 
     const msg = makeMessage('user', 'Hello');
-    storage.appendMessage('a1', 's1', msg, Date.now(), true);
+    await storage.appendMessage('a1', 's1', msg, Date.now(), true);
 
-    const detail = storage.getSessionDetailById('s1');
+    const detail = await storage.getSessionDetailById('s1');
     assert.ok(detail);
     assert.equal(detail.messages.length, 1);
     assert.equal(detail.messages[0].content, 'Hello');
@@ -438,7 +438,7 @@ test('appendMessage adds a message to existing session', async () => {
 test('appendMessage returns false for non-existent session', async () => {
   const { storage, cleanup } = await createStorage();
   try {
-    const result = storage.appendMessage('a1', 's1', makeMessage('user', 'test'), Date.now());
+    const result = await storage.appendMessage('a1', 's1', makeMessage('user', 'test'), Date.now());
     assert.equal(result, false);
   } finally {
     await storage.close();
@@ -457,7 +457,7 @@ test('renameSession updates the title', async () => {
     const renamed = storage.renameSession('a1', 's1', 'New Title', 'custom', Date.now());
     assert.equal(renamed, true);
 
-    const detail = storage.getSessionDetailById('s1');
+    const detail = await storage.getSessionDetailById('s1');
     assert.ok(detail);
     assert.equal(detail.title, 'New Title');
     assert.equal(detail.titleSource, 'custom');
@@ -517,9 +517,9 @@ test('truncateMessages keeps only the first N messages', async () => {
     const session = makeSession('a1', 's1', msgs);
     storage.insertSession(session, true);
 
-    storage.truncateMessages('a1', 's1', 2, Date.now(), true);
+    await storage.truncateMessages('a1', 's1', 2, Date.now(), true);
 
-    const detail = storage.getSessionDetailById('s1');
+    const detail = await storage.getSessionDetailById('s1');
     assert.ok(detail);
     assert.equal(detail.messages.length, 2);
     assert.equal(detail.messages[0].id, 'm1');
@@ -543,9 +543,9 @@ test('deleteMessage removes a specific message', async () => {
     const session = makeSession('a1', 's1', msgs);
     storage.insertSession(session, true);
 
-    storage.deleteMessage('a1', 's1', 'm2', Date.now(), true);
+    await storage.deleteMessage('a1', 's1', 'm2', Date.now(), true);
 
-    const detail = storage.getSessionDetailById('s1');
+    const detail = await storage.getSessionDetailById('s1');
     assert.ok(detail);
     assert.equal(detail.messages.length, 2);
     assert.equal(detail.messages[0].id, 'm1');
@@ -565,9 +565,9 @@ test('clearSessionMessages removes all messages from a session', async () => {
     const session = makeSession('a1', 's1', msgs);
     storage.insertSession(session, true);
 
-    storage.clearSessionMessages('a1', 's1', Date.now(), true);
+    await storage.clearSessionMessages('a1', 's1', Date.now(), true);
 
-    const detail = storage.getSessionDetailById('s1');
+    const detail = await storage.getSessionDetailById('s1');
     assert.ok(detail);
     assert.equal(detail.messages.length, 0);
   } finally {
@@ -582,10 +582,10 @@ test('clearSessionMessages rejects assistant-session mismatch', async () => {
     const msgs = [makeMessage('user', 'msg1', 'm1'), makeMessage('assistant', 'reply1', 'm2')];
     storage.insertSession(makeSession('a1', 's1', msgs), true);
 
-    const cleared = storage.clearSessionMessages('a2', 's1', Date.now(), true);
+    const cleared = await storage.clearSessionMessages('a2', 's1', Date.now(), true);
     assert.equal(cleared, false);
 
-    const detail = storage.getSessionDetailById('s1');
+    const detail = await storage.getSessionDetailById('s1');
     assert.ok(detail);
     assert.equal(detail.messages.length, 2);
     assert.equal(detail.messages[0].id, 'm1');
@@ -768,9 +768,9 @@ test('updateMessage changes message content', async () => {
     const session = makeSession('a1', 's1', msgs);
     storage.insertSession(session, true);
 
-    storage.updateMessage('a1', 's1', 'm1', 'updated', Date.now(), true);
+    await storage.updateMessage('a1', 's1', 'm1', 'updated', Date.now(), true);
 
-    const detail = storage.getSessionDetailById('s1');
+    const detail = await storage.getSessionDetailById('s1');
     assert.ok(detail);
     assert.equal(detail.messages[0].content, 'updated');
   } finally {
@@ -784,10 +784,10 @@ test('updateMessage rejects assistant-session mismatch', async () => {
   try {
     storage.insertSession(makeSession('a1', 's1', [makeMessage('assistant', 'original', 'm1')]), true);
 
-    const updated = storage.updateMessage('a2', 's1', 'm1', 'updated', Date.now(), true);
+    const updated = await storage.updateMessage('a2', 's1', 'm1', 'updated', Date.now(), true);
     assert.equal(updated, false);
 
-    const detail = storage.getSessionDetailById('s1');
+    const detail = await storage.getSessionDetailById('s1');
     assert.ok(detail);
     assert.equal(detail.messages[0].content, 'original');
   } finally {

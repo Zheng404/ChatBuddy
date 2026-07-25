@@ -70,16 +70,16 @@ void test('sessionStore.load() — pendingRewrites 会话在 reload 期间不丢
     await store2.load(paths);
 
     // 确认磁盘上有 2 条消息
-    const detail1 = store2.getSessionDetail('assistant-1', 'session-1');
+    const detail1 = await store2.getSessionDetail('assistant-1', 'session-1');
     assert.ok(detail1, '会话应存在');
     assert.equal(detail1.messages.length, 2, '初始应有 2 条消息');
 
     // 4. 模拟流式生成：updateLastAssistantMessage 设置 pendingRewrites
     const msg3 = makeMessage('user', '写个函数');
-    store2.appendMessage('assistant-1', 'session-1', msg3, Date.now());
+    await store2.appendMessage('assistant-1', 'session-1', msg3, Date.now());
 
     // 流式更新 assistant 消息 → 设置 pendingRewrites，清除 pendingAppends
-    store2.updateLastAssistantMessage(
+    await store2.updateLastAssistantMessage(
       'assistant-1',
       'session-1',
       (current) => ({
@@ -94,13 +94,13 @@ void test('sessionStore.load() — pendingRewrites 会话在 reload 期间不丢
     // 5. 在 reload 的异步磁盘读取期间，又到达一条新消息
     //    由于 pendingRewrites 已设置，appendMessage 不会写入 pendingAppends
     const msgDuringReload = makeMessage('user', '继续');
-    store2.appendMessage('assistant-1', 'session-1', msgDuringReload, Date.now());
+    await store2.appendMessage('assistant-1', 'session-1', msgDuringReload, Date.now());
 
     // 6. 再次触发 load()（模拟其他 IDE 触发的 reload）
     await store2.load(paths);
 
     // 7. 验证：所有消息都应保留
-    const detail2 = store2.getSessionDetail('assistant-1', 'session-1');
+    const detail2 = await store2.getSessionDetail('assistant-1', 'session-1');
     assert.ok(detail2, 'reload 后会话应存在');
 
     const msgIds = new Set(detail2.messages.map((m) => m.id));
@@ -131,13 +131,13 @@ void test('sessionStore.load() — 有 savedAppends 的会话走正常 restore �
 
     // 3. 追加消息（不触发 pendingRewrites）
     const msg3 = makeMessage('user', '追问');
-    store2.appendMessage('a1', 's1', msg3, Date.now());
+    await store2.appendMessage('a1', 's1', msg3, Date.now());
 
     // 4. reload
     await store2.load(paths);
 
     // 5. 验证消息保留（走 savedAppends 路径）
-    const detail = store2.getSessionDetail('a1', 's1');
+    const detail = await store2.getSessionDetail('a1', 's1');
     assert.ok(detail, '会话应存在');
     const ids = new Set(detail.messages.map((m) => m.id));
     assert.ok(ids.has(msg1.id), 'msg1 应保留');
@@ -162,7 +162,7 @@ void test('sessionStore.load() — 内存独有会话（未 persist）在 reload
     await store.load(paths);
 
     // 3. 验证会话仍在内存中
-    const detail = store.getSessionDetail('a1', 'new-session');
+    const detail = await store.getSessionDetail('a1', 'new-session');
     assert.ok(detail, '未 persist 的会话应在 reload 后保留');
     assert.equal(detail.messages.length, 2, '消息数量应不变');
     assert.equal(detail.messages[0].id, msg1.id);
@@ -186,7 +186,7 @@ void test('sessionStore.load() — 磁盘上有新会话时正确加载', async 
     const store2 = new CompassSessionStore();
     await store2.load(paths);
 
-    const detail = store2.getSessionDetail('a1', 's1');
+    const detail = await store2.getSessionDetail('a1', 's1');
     assert.ok(detail, '磁盘上的会话应被加载');
     assert.equal(detail.messages.length, 2);
   } finally {
@@ -209,7 +209,7 @@ void test('sessionStore.load() — reload 后 pendingRewrites 标记正确恢复
     await store.load(paths);
 
     // 3. 触发 pendingRewrites（流式更新）
-    store.updateLastAssistantMessage(
+    await store.updateLastAssistantMessage(
       'a1',
       's1',
       () => makeMessage('assistant', 'updated'),
@@ -222,7 +222,7 @@ void test('sessionStore.load() — reload 后 pendingRewrites 标记正确恢复
     // 5. 用新 store 加载验证
     const store2 = new CompassSessionStore();
     await store2.load(paths);
-    const detail = store2.getSessionDetail('a1', 's1');
+    const detail = await store2.getSessionDetail('a1', 's1');
     assert.ok(detail, '会话应存在');
     // 流式更新应该已持久化
     const assistantMsgs = detail.messages.filter((m) => m.role === 'assistant');
@@ -264,7 +264,7 @@ void test('sessionStore.load() — 异步读取期间并发的 appendMessage 不
 
     // 4. 在 load() 的异步 I/O 窗口内注入并发写操作（同步调用，在微任务前执行）
     const msgDuringLoad = makeMessage('user', 'load 期间并发的消息');
-    const appendResult = store.appendMessage('a1', 's1', msgDuringLoad, Date.now());
+    const appendResult = await store.appendMessage('a1', 's1', msgDuringLoad, Date.now());
 
     assert.equal(appendResult, true, 'load() 异步读取期间的 appendMessage 必须成功（竞态修复）');
 
@@ -272,7 +272,7 @@ void test('sessionStore.load() — 异步读取期间并发的 appendMessage 不
     await loadPromise;
 
     // 6. 验证所有消息保留（磁盘消息 + load 期间并发的消息）
-    const detail = store.getSessionDetail('a1', 's1');
+    const detail = await store.getSessionDetail('a1', 's1');
     assert.ok(detail, 'reload 后会话应存在');
     const ids = new Set(detail.messages.map((m) => m.id));
     assert.ok(ids.has(msg1.id), 'msg1（磁盘上的初始 user 消息）应保留');
@@ -301,7 +301,7 @@ void test('sessionStore.load() — 异步读取期间并发的 renameSession 不
     await loadPromise;
 
     // 验证标题保留
-    const detail = store.getSessionDetail('a1', 's1');
+    const detail = await store.getSessionDetail('a1', 's1');
     assert.ok(detail, '会话应存在');
     assert.equal(detail.title, '竞态期间重命名', 'load 期间的重命名必须保留');
   } finally {
@@ -323,7 +323,7 @@ void test('sessionStore.load() — 异步读取期间并发的 updateLastAssista
 
     // 触发 load()，在异步窗口内执行 updateLastAssistantMessage
     const loadPromise = store.load(paths);
-    const updateResult = store.updateLastAssistantMessage(
+    const updateResult = await store.updateLastAssistantMessage(
       'a1',
       's1',
       (current) => ({ ...(current ?? makeMessage('assistant', '')), id: 'race-updated', content: '竞态更新' }),
@@ -333,7 +333,7 @@ void test('sessionStore.load() — 异步读取期间并发的 updateLastAssista
     await loadPromise;
 
     // 验证更新保留
-    const detail = store.getSessionDetail('a1', 's1');
+    const detail = await store.getSessionDetail('a1', 's1');
     assert.ok(detail, '会话应存在');
     const ids = new Set(detail.messages.map((m) => m.id));
     assert.ok(ids.has('race-updated'), 'load 期间的 updateLastAssistantMessage 结果必须保留');

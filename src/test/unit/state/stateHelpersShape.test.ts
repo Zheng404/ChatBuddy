@@ -51,7 +51,6 @@ function buildValidBackup(overrides: Record<string, unknown> = {}): unknown {
  * 修改 backup 中 structuredState 的字段（用于构造各种损坏场景）。
  * 使用 any 类型避免 TypeScript 类型系统拒绝赋值错误类型的值（测试需要故意写入错误类型）。
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 function setStructuredField(backup: unknown, mutate: (structuredState: any) => void): void {
   const storage = (backup as { storage: { structuredState: unknown } }).storage;
   mutate(storage.structuredState);

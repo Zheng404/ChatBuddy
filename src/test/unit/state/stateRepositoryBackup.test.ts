@@ -87,7 +87,7 @@ async function createStructuredBackupSample(repository: ChatStateRepository) {
   applyProviderSettings(repository);
   const assistant = repository.createAssistant({ name: '测试助手' });
   const session = repository.createSession(assistant.id, '测试会话');
-  repository.appendMessage(assistant.id, session.id, {
+  await repository.appendMessage(assistant.id, session.id, {
     id: 'msg-1',
     role: 'user',
     content: '你好，ChatBuddy',
@@ -99,7 +99,7 @@ async function createStructuredBackupSample(repository: ChatStateRepository) {
   return {
     assistant,
     sessionId: session.id,
-    backup: repository.exportBackupData()
+    backup: await repository.exportBackupData()
   };
 }
 
@@ -142,7 +142,7 @@ test('importBackupData restores structured backup and clears stale kv data', asy
     assert.equal(targetStorage.getKv('custom.key'), 'custom-value');
     assert.equal(targetStorage.getKv('stale.key'), undefined);
 
-    const importedSession = target.repository.getSessionById(sessionId);
+    const importedSession = await target.repository.getSessionById(sessionId);
     assert.ok(importedSession);
     assert.equal(importedSession.messages.length, 1);
     assert.equal(importedSession.messages[0].content, '你好，ChatBuddy');
@@ -163,7 +163,7 @@ test('importBackupData accepts legacy json backup payload and migrates it into c
       version: 1,
       state: {
         ...legacyState,
-        sessions: getStorage(source.repository).listAllSessions(),
+        sessions: await getStorage(source.repository).listAllSessions(),
         settings: {
           ...legacyState.settings,
           providers: legacyState.settings.providers.map((provider) => ({
@@ -179,7 +179,7 @@ test('importBackupData accepts legacy json backup payload and migrates it into c
     assert.equal(target.repository.getAssistants().length, 1);
     assert.equal(target.repository.getAssistants()[0].id, assistant.id);
     assert.equal(target.repository.getSettings().providers[0].apiKey, 'sk-test');
-    const importedSession = target.repository.getSessionById(sessionId);
+    const importedSession = await target.repository.getSessionById(sessionId);
     assert.ok(importedSession);
     assert.equal(importedSession.messages[0].content, '你好，ChatBuddy');
   } finally {

@@ -44,7 +44,7 @@ function makeAssistant(enabledIds: string[]): AssistantProfile {
     note: '',
     questionPrefix: '',
     contextCount: 10,
-    pinned: false,
+    sortOrder: 0,
     isDeleted: false,
     lastInteractedAt: 0,
     groupId: 'default',

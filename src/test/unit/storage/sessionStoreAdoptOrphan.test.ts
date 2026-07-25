@@ -79,7 +79,7 @@ void test('adoptOrphanSessionFiles — 恢复孤儿会话文件到索引并保�
     assert.equal(store.countSessions(), 1);
 
     // 验证 summary 字段
-    const detail = store.getSessionDetail(assistantId, orphanId);
+    const detail = await store.getSessionDetail(assistantId, orphanId);
     assert.ok(detail, 'adopt 后会话应可通过 getSessionDetail 访问');
     assert.equal(detail!.id, orphanId);
     assert.equal(detail!.assistantId, assistantId);
@@ -142,12 +142,12 @@ void test('adoptOrphanSessionFiles — 已索引的会话不被重复 adopt', as
     assert.equal(adopted, 1, '只应 adopt 1 个孤儿');
 
     // indexed-1 保留原 summary（title=Indexed）
-    const indexed = store.getSessionDetail(assistantId, indexedSessionId);
+    const indexed = await store.getSessionDetail(assistantId, indexedSessionId);
     assert.ok(indexed);
     assert.equal(indexed!.title, 'Indexed', '已索引会话的 title 不应被覆盖');
 
     // orphan-1 被 adopt，title 走 default 逻辑（空标题）
-    const orphan = store.getSessionDetail(assistantId, orphanSessionId);
+    const orphan = await store.getSessionDetail(assistantId, orphanSessionId);
     assert.ok(orphan, '孤儿会话应被加入索引');
     assert.equal(orphan!.title, '', 'adopted 会话 title 应为空（待 UI 默认逻辑生成）');
   } finally {

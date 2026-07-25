@@ -36,7 +36,7 @@ function makeAssistant(overrides: Partial<AssistantProfile> = {}): AssistantProf
     frequencyPenalty: 0,
     streaming: true,
     enabledMcpServerIds: [],
-    pinned: false,
+    sortOrder: 0,
     isDeleted: false,
     lastInteractedAt: 0,
     createdAt: now,
@@ -248,10 +248,13 @@ describe('renameSession', () => {
           assert.equal(id, assistant.id);
         }
       } as unknown as ExtensionContext['chatController'],
-      refreshAll: () => { refreshed = true; }
+      refreshAll: () => { refreshed = true; },
+      vscodeServices: {
+        modal: {
+          showInput: async () => 'New Title'
+        }
+      } as unknown as ExtensionContext['vscodeServices']
     });
-
-    (vscode.window as unknown as Record<string, unknown>).showInputBox = async () => 'New Title';
 
     registerSessionCommands(ctx);
     const handler = registeredCommands.get('chatbuddy.renameSession')!;
@@ -271,13 +274,16 @@ describe('renameSession', () => {
       } as unknown as ExtensionContext['repository'],
       getRuntimeStrings: () => ({
         noAssistantSelectedBody: 'No assistant selected'
-      })
+      }),
+      vscodeServices: {
+        modal: {
+          showConfirm: async (message: string) => {
+            shownMessage = message;
+            return undefined;
+          }
+        }
+      } as unknown as ExtensionContext['vscodeServices']
     });
-
-    vscode.window.showInformationMessage = async (message: string) => {
-      shownMessage = message;
-      return undefined;
-    };
 
     registerSessionCommands(ctx);
     const handler = registeredCommands.get('chatbuddy.renameSession')!;
@@ -296,13 +302,16 @@ describe('renameSession', () => {
       } as unknown as ExtensionContext['repository'],
       getRuntimeStrings: () => ({
         noSessionsToRename: 'No sessions to rename'
-      })
+      }),
+      vscodeServices: {
+        modal: {
+          showConfirm: async (message: string) => {
+            shownMessage = message;
+            return undefined;
+          }
+        }
+      } as unknown as ExtensionContext['vscodeServices']
     });
-
-    vscode.window.showInformationMessage = async (message: string) => {
-      shownMessage = message;
-      return undefined;
-    };
 
     registerSessionCommands(ctx);
     const handler = registeredCommands.get('chatbuddy.renameSession')!;
@@ -322,10 +331,13 @@ describe('renameSession', () => {
       } as unknown as ExtensionContext['repository'],
       chatController: {
         renameSessionForSelectedAssistant: () => { renameCalled = true; }
-      } as unknown as ExtensionContext['chatController']
+      } as unknown as ExtensionContext['chatController'],
+      vscodeServices: {
+        modal: {
+          showInput: async () => ''
+        }
+      } as unknown as ExtensionContext['vscodeServices']
     });
-
-    (vscode.window as unknown as Record<string, unknown>).showInputBox = async () => '';
 
     registerSessionCommands(ctx);
     const handler = registeredCommands.get('chatbuddy.renameSession')!;
@@ -418,13 +430,16 @@ describe('exportSession', () => {
     const ctx = createMockContext({
       getRuntimeStrings: () => ({
         exportSessionSelectHint: 'Select a session'
-      })
+      }),
+      vscodeServices: {
+        modal: {
+          showConfirm: async (message: string) => {
+            shownMessage = message;
+            return undefined;
+          }
+        }
+      } as unknown as ExtensionContext['vscodeServices']
     });
-
-    vscode.window.showInformationMessage = async (message: string) => {
-      shownMessage = message;
-      return undefined;
-    };
 
     registerSessionCommands(ctx);
     const handler = registeredCommands.get('chatbuddy.exportSession')!;
@@ -456,11 +471,15 @@ describe('exportSession', () => {
         userRole: 'User',
         systemRole: 'System',
         reasoningSectionTitle: 'Reasoning'
-      })
+      }),
+      vscodeServices: {
+        modal: {
+          showQuickPick: async (items: Array<{ label: string; value: string; extension: string }>) =>
+            items.find((item) => item.value === 'json'),
+          showConfirm: async () => undefined
+        }
+      } as unknown as ExtensionContext['vscodeServices']
     });
-
-    (vscode.window as unknown as Record<string, unknown>).showQuickPick = async (items: Array<{ label: string; format: string; extension: string }>) =>
-      items.find((item) => item.format === 'json');
 
     (vscode.window as unknown as Record<string, unknown>).showSaveDialog = async () =>
       vscode.Uri.file('/tmp/export.json');
@@ -470,8 +489,6 @@ describe('exportSession', () => {
         writeFileCalled = true;
       }
     };
-
-    vscode.window.showInformationMessage = async () => undefined;
 
     registerSessionCommands(ctx);
     const handler = registeredCommands.get('chatbuddy.exportSession')!;
@@ -502,8 +519,6 @@ describe('exportSession', () => {
         untitledSession: 'Untitled'
       })
     });
-
-    (vscode.window as unknown as Record<string, unknown>).showQuickPick = async () => undefined;
 
     registerSessionCommands(ctx);
     const handler = registeredCommands.get('chatbuddy.exportSession')!;

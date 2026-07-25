@@ -29,7 +29,7 @@ function makeAssistant(overrides: Partial<AssistantProfile> = {}): AssistantProf
     frequencyPenalty: 0,
     streaming: true,
     enabledMcpServerIds: [],
-    pinned: false,
+    sortOrder: 0,
     isDeleted: false,
     lastInteractedAt: 0,
     createdAt: 1000,
@@ -90,7 +90,9 @@ function createService(stateOverrides: Partial<PersistedStateLite> = {}) {
     storageReady: () => true,
     persistLater: () => { persistCalls.push(Date.now()); },
     bumpVersion: () => { bumpCalls.push(Date.now()); },
-    isWritableGroup: (groupId: string) => groupId === DEFAULT_GROUP_ID || groupId.startsWith('group_'),
+    isWritableGroup: (groupId: string) =>
+      // 与生产实现对齐：回收站分组（DELETED_GROUP_ID）不可写，其余 default/group_ 前缀视为可写
+      groupId !== DELETED_GROUP_ID && (groupId === DEFAULT_GROUP_ID || groupId.startsWith('group_')),
     defaultAssistantSystemPrompt: 'You are helpful.',
     getSelectedAssistantId: () => state.selectedAssistantId,
     setSelectedAssistantId: (id) => { state.selectedAssistantId = id; },
@@ -230,6 +232,23 @@ describe('createAssistant', () => {
     assert.equal(state.assistants.length, 2);
   });
 
+  test('places new assistant at end of active list (sortOrder = max + 1)', () => {
+    const { service } = createService({
+      assistants: [
+        makeAssistant({ id: 'a1', sortOrder: 0 }),
+        makeAssistant({ id: 'a2', sortOrder: 10 })
+      ]
+    });
+    const created = service.createAssistant({ name: 'Bot' });
+    assert.equal(created.sortOrder, 11);
+  });
+
+  test('assigns sortOrder = 0 when there are no assistants', () => {
+    const { service } = createService({ assistants: [] });
+    const created = service.createAssistant({ name: 'Bot' });
+    assert.equal(created.sortOrder, 0);
+  });
+
   test('uses default name when empty', () => {
     const { service } = createService();
     const assistant = service.createAssistant({ name: '' });
@@ -299,26 +318,224 @@ describe('updateAssistant', () => {
   });
 });
 
-// ─── toggleAssistantPinned ─────────────────────────────────────────
+// ─── reorderAssistants ─────────────────────────────────────────────
 
-describe('toggleAssistantPinned', () => {
-  test('toggles pinned state', () => {
-    const { service } = createService();
-    const result = service.toggleAssistantPinned('a1');
-    assert.ok(result);
-    assert.equal(result.pinned, true);
-  });
-
-  test('returns undefined for deleted assistant', () => {
-    const { service } = createService({
-      assistants: [makeAssistant({ isDeleted: true })]
+describe('reorderAssistants', () => {
+  test('reassigns sortOrder to all active assistants according to orderedIds', () => {
+    const { service, state, persistCalls, bumpCalls } = createService({
+      assistants: [
+        makeAssistant({ id: 'a1', sortOrder: 0 }),
+        makeAssistant({ id: 'a2', sortOrder: 1 }),
+        makeAssistant({ id: 'a3', sortOrder: 2 })
+      ]
     });
-    assert.equal(service.toggleAssistantPinned('a1'), undefined);
+    service.reorderAssistants(['a3', 'a1', 'a2']);
+
+    const byId = new Map(state.assistants.map((a) => [a.id, a]));
+    assert.equal(byId.get('a3')!.sortOrder, 0);
+    assert.equal(byId.get('a1')!.sortOrder, 1);
+    assert.equal(byId.get('a2')!.sortOrder, 2);
+    assert.equal(persistCalls.length, 1);
+    assert.equal(bumpCalls.length, 1);
   });
 
-  test('returns undefined for unknown assistant', () => {
-    const { service } = createService();
-    assert.equal(service.toggleAssistantPinned('nonexistent'), undefined);
+  test('does not modify deleted assistants sortOrder', () => {
+    const { service, state } = createService({
+      assistants: [
+        makeAssistant({ id: 'a1', sortOrder: 0 }),
+        makeAssistant({ id: 'a2', sortOrder: 5, isDeleted: true, groupId: DELETED_GROUP_ID })
+      ]
+    });
+    service.reorderAssistants(['a1']);
+    const deleted = state.assistants.find((a) => a.id === 'a2')!;
+    assert.equal(deleted.sortOrder, 5);
+  });
+
+  test('throws when orderedIds length does not match active assistants', () => {
+    const { service, state } = createService({
+      assistants: [
+        makeAssistant({ id: 'a1', sortOrder: 0 }),
+        makeAssistant({ id: 'a2', sortOrder: 1 })
+      ]
+    });
+    assert.throws(() => service.reorderAssistants(['a1']), /expected 2 ids/);
+    // 校验失败时状态不变
+    assert.equal(state.assistants[0].sortOrder, 0);
+    assert.equal(state.assistants[1].sortOrder, 1);
+  });
+
+  test('throws when orderedIds contains a deleted assistant id', () => {
+    const { service } = createService({
+      assistants: [
+        // 仅 1 个活跃助手，但 orderedIds 长度匹配（1）且包含一个已删除助手 ID
+        makeAssistant({ id: 'a1', sortOrder: 0 }),
+        makeAssistant({ id: 'a2', sortOrder: 0, isDeleted: true, groupId: DELETED_GROUP_ID })
+      ]
+    });
+    assert.throws(() => service.reorderAssistants(['a2']), /not an active assistant/);
+  });
+
+  test('throws on duplicate ids', () => {
+    const { service } = createService({
+      assistants: [
+        makeAssistant({ id: 'a1', sortOrder: 0 }),
+        makeAssistant({ id: 'a2', sortOrder: 1 })
+      ]
+    });
+    assert.throws(() => service.reorderAssistants(['a1', 'a1']), /duplicate id/);
+  });
+
+  test('throws on unknown id', () => {
+    const { service } = createService({
+      assistants: [makeAssistant({ id: 'a1', sortOrder: 0 })]
+    });
+    assert.throws(() => service.reorderAssistants(['a1', 'unknown']), /expected 1 ids|not an active assistant/);
+  });
+
+  test('no-ops and throws for empty array when there are active assistants', () => {
+    const { service, state } = createService({
+      assistants: [makeAssistant({ id: 'a1', sortOrder: 0 })]
+    });
+    assert.throws(() => service.reorderAssistants([]), /expected 1 ids/);
+    assert.equal(state.assistants[0].sortOrder, 0);
+  });
+
+  // ─── groupChanges（跨分组拖拽） ────────────────────────────────────
+
+  test('moves assistant across group when groupChanges is provided', () => {
+    const { service, state, persistCalls, bumpCalls } = createService({
+      assistants: [
+        makeAssistant({ id: 'a1', sortOrder: 0, groupId: DEFAULT_GROUP_ID }),
+        makeAssistant({ id: 'a2', sortOrder: 1, groupId: DEFAULT_GROUP_ID })
+      ]
+    });
+    service.reorderAssistants(['a2', 'a1'], { a1: 'group_other' });
+
+    const byId = new Map(state.assistants.map((a) => [a.id, a]));
+    // sortOrder 按 orderedIds 重排
+    assert.equal(byId.get('a2')!.sortOrder, 0);
+    assert.equal(byId.get('a1')!.sortOrder, 1);
+    // groupId 按期望变更
+    assert.equal(byId.get('a1')!.groupId, 'group_other');
+    assert.equal(byId.get('a2')!.groupId, DEFAULT_GROUP_ID);
+    assert.equal(persistCalls.length, 1);
+    assert.equal(bumpCalls.length, 1);
+  });
+
+  test('does not modify groupId when groupChanges is undefined', () => {
+    const { service, state } = createService({
+      assistants: [
+        makeAssistant({ id: 'a1', sortOrder: 0, groupId: DEFAULT_GROUP_ID }),
+        makeAssistant({ id: 'a2', sortOrder: 1, groupId: 'group_other' })
+      ]
+    });
+    service.reorderAssistants(['a2', 'a1']);
+    const byId = new Map(state.assistants.map((a) => [a.id, a]));
+    assert.equal(byId.get('a1')!.groupId, DEFAULT_GROUP_ID);
+    assert.equal(byId.get('a2')!.groupId, 'group_other');
+  });
+
+  test('allows moving multiple assistants in one call', () => {
+    const { service, state } = createService({
+      assistants: [
+        makeAssistant({ id: 'a1', sortOrder: 0, groupId: DEFAULT_GROUP_ID }),
+        makeAssistant({ id: 'a2', sortOrder: 1, groupId: DEFAULT_GROUP_ID }),
+        makeAssistant({ id: 'a3', sortOrder: 2, groupId: 'group_x' })
+      ]
+    });
+    service.reorderAssistants(['a3', 'a2', 'a1'], {
+      a1: 'group_x',
+      a3: 'group_y'
+    });
+    const byId = new Map(state.assistants.map((a) => [a.id, a]));
+    assert.equal(byId.get('a1')!.groupId, 'group_x');
+    assert.equal(byId.get('a2')!.groupId, DEFAULT_GROUP_ID);
+    assert.equal(byId.get('a3')!.groupId, 'group_y');
+  });
+
+  test('throws when groupChanges references an unknown assistant', () => {
+    const { service, state } = createService({
+      assistants: [
+        makeAssistant({ id: 'a1', sortOrder: 0, groupId: DEFAULT_GROUP_ID })
+      ]
+    });
+    assert.throws(
+      () => service.reorderAssistants(['a1'], { unknown: 'group_other' }),
+      /deleted or unknown assistant unknown/
+    );
+    // 校验失败时状态不变
+    assert.equal(state.assistants[0].groupId, DEFAULT_GROUP_ID);
+    assert.equal(state.assistants[0].sortOrder, 0);
+  });
+
+  test('throws when groupChanges references a deleted assistant', () => {
+    const { service, state } = createService({
+      assistants: [
+        makeAssistant({ id: 'a1', sortOrder: 0, groupId: DEFAULT_GROUP_ID }),
+        makeAssistant({ id: 'a2', sortOrder: 0, isDeleted: true, groupId: DELETED_GROUP_ID })
+      ]
+    });
+    assert.throws(
+      () => service.reorderAssistants(['a1'], { a2: 'group_other' }),
+      /deleted or unknown assistant a2/
+    );
+    // 已删除助手保持不变
+    assert.equal(state.assistants[1].groupId, DELETED_GROUP_ID);
+  });
+
+  test('throws when target group does not exist', () => {
+    const { service, state } = createService({
+      assistants: [
+        makeAssistant({ id: 'a1', sortOrder: 0, groupId: DEFAULT_GROUP_ID })
+      ]
+    });
+    // mock 中 isWritableGroup 仅允许 DEFAULT_GROUP_ID 与 group_ 前缀
+    assert.throws(
+      () => service.reorderAssistants(['a1'], { a1: 'unknown_group' }),
+      /group unknown_group does not exist or is not writable/
+    );
+    assert.equal(state.assistants[0].groupId, DEFAULT_GROUP_ID);
+  });
+
+  test('throws when target group is the recycle bin (deleted kind)', () => {
+    const { service, state } = createService({
+      assistants: [
+        makeAssistant({ id: 'a1', sortOrder: 0, groupId: DEFAULT_GROUP_ID })
+      ]
+    });
+    assert.throws(
+      () => service.reorderAssistants(['a1'], { a1: DELETED_GROUP_ID }),
+      /does not exist or is not writable/
+    );
+    assert.equal(state.assistants[0].groupId, DEFAULT_GROUP_ID);
+  });
+
+  test('atomicity: throws leave both sortOrder and groupId unchanged', () => {
+    const { service, state } = createService({
+      assistants: [
+        makeAssistant({ id: 'a1', sortOrder: 0, groupId: DEFAULT_GROUP_ID }),
+        makeAssistant({ id: 'a2', sortOrder: 1, groupId: DEFAULT_GROUP_ID })
+      ]
+    });
+    // a1 试图移动到未知分组 → 抛错 → a1/a2 的 sortOrder 与 groupId 都应保持不变
+    assert.throws(
+      () => service.reorderAssistants(['a2', 'a1'], { a1: 'unknown_group' }),
+      /does not exist or is not writable/
+    );
+    assert.equal(state.assistants[0].sortOrder, 0);
+    assert.equal(state.assistants[0].groupId, DEFAULT_GROUP_ID);
+    assert.equal(state.assistants[1].sortOrder, 1);
+    assert.equal(state.assistants[1].groupId, DEFAULT_GROUP_ID);
+  });
+
+  test('throws when groupChanges target groupId is empty string', () => {
+    const { service } = createService({
+      assistants: [makeAssistant({ id: 'a1', sortOrder: 0 })]
+    });
+    assert.throws(
+      () => service.reorderAssistants(['a1'], { a1: '' }),
+      /must be a non-empty string/
+    );
   });
 });
 
@@ -331,7 +548,6 @@ describe('softDeleteAssistant', () => {
     assert.ok(result);
     assert.equal(result.isDeleted, true);
     assert.equal(result.groupId, DELETED_GROUP_ID);
-    assert.equal(result.pinned, false);
     assert.ok(result.deletedAt);
     assert.equal(result.originalGroupId, DEFAULT_GROUP_ID);
   });

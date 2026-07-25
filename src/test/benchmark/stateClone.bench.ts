@@ -6,7 +6,6 @@ import { makeAssistant, makeProvider, makeSession, makeMessage } from '../fixtur
 test('benchmark: cloneAssistant', () => {
   const assistant = makeAssistant({
     enabledMcpServerIds: ['mcp1', 'mcp2', 'mcp3'],
-    overrides: { temperature: 0.5 },
     failoverModelRefs: ['p2:m1', 'p3:m2']
   });
   benchmark('cloneAssistant', () => {

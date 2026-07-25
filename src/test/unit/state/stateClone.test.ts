@@ -43,12 +43,11 @@ function makeAssistant(overrides: Partial<AssistantProfile> = {}): AssistantProf
     frequencyPenalty: 0,
     streaming: true,
     enabledMcpServerIds: ['s1', 's2'],
-    pinned: false,
+    sortOrder: 0,
     isDeleted: false,
     createdAt: 1000,
     updatedAt: 1000,
     lastInteractedAt: 1000,
-    overrides: { temperature: 0.5 },
     ...overrides
   };
 }
@@ -138,19 +137,19 @@ test('cloneAssistant deep copies enabledMcpServerIds', () => {
   assert.deepEqual(cloned.enabledMcpServerIds, original.enabledMcpServerIds);
 });
 
-test('cloneAssistant deep copies overrides', () => {
-  const original = makeAssistant();
+test('cloneAssistant deep copies failoverModelRefs', () => {
+  const original = makeAssistant({ failoverModelRefs: ['p2:m1'] });
   const cloned = cloneAssistant(original);
 
-  assert.notEqual(cloned.overrides, original.overrides);
-  assert.deepEqual(cloned.overrides, original.overrides);
+  assert.notEqual(cloned.failoverModelRefs, original.failoverModelRefs);
+  assert.deepEqual(cloned.failoverModelRefs, original.failoverModelRefs);
 });
 
-test('cloneAssistant handles undefined overrides', () => {
-  const original = makeAssistant({ overrides: undefined });
+test('cloneAssistant handles undefined failoverModelRefs', () => {
+  const original = makeAssistant({ failoverModelRefs: undefined });
   const cloned = cloneAssistant(original);
 
-  assert.equal(cloned.overrides, undefined);
+  assert.equal(cloned.failoverModelRefs, undefined);
 });
 
 test('cloneAssistant mutations do not affect original', () => {
@@ -159,13 +158,13 @@ test('cloneAssistant mutations do not affect original', () => {
 
   cloned.enabledMcpServerIds.push('s3');
   cloned.name = 'Hacked';
-  if (cloned.overrides) {
-    cloned.overrides.temperature = 99;
+  if (cloned.failoverModelRefs) {
+    cloned.failoverModelRefs.push('p2:m1');
   }
 
   assert.equal(original.enabledMcpServerIds.length, 2);
   assert.equal(original.name, 'Test');
-  assert.equal(original.overrides?.temperature, 0.5);
+  assert.equal(original.failoverModelRefs, undefined);
 });
 
 // ─── cloneMcpServer ──────────────────────────────────────────────────────────

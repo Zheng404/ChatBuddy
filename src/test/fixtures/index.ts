@@ -18,7 +18,7 @@ export function makeAssistant(overrides?: Partial<AssistantProfile>): AssistantP
     frequencyPenalty: 0,
     streaming: true,
     enabledMcpServerIds: [],
-    pinned: false,
+    sortOrder: 0,
     isDeleted: false,
     createdAt: 0,
     updatedAt: 0,

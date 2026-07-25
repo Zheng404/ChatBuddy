@@ -77,6 +77,9 @@ test('sanitizeSettings accepts valid locale values', () => {
 
 test('sanitizeSettings normalizes sendShortcut and chatTabMode', () => {
   assert.equal(sanitizeSettings({ sendShortcut: 'ctrlEnter' }).sendShortcut, 'ctrlEnter');
+  // 回归：shiftEnter 曾被错误重置为 enter（用户选择后重启丢失设置）
+  assert.equal(sanitizeSettings({ sendShortcut: 'shiftEnter' }).sendShortcut, 'shiftEnter');
+  assert.equal(sanitizeSettings({ sendShortcut: 'enter' }).sendShortcut, 'enter');
   assert.equal(sanitizeSettings({ sendShortcut: 'other' }).sendShortcut, 'enter');
   assert.equal(sanitizeSettings({ chatTabMode: 'multi' }).chatTabMode, 'multi');
   assert.equal(sanitizeSettings({ chatTabMode: 'other' }).chatTabMode, 'single');

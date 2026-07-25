@@ -72,7 +72,7 @@ void test('readSessionMessages — 损坏行被保留到 sidecar 文件且 valid
     await store.load(paths);
 
     // 4. 验证：有效消息保留（包括原本的 2 条 + 额外的 1 条），损坏行被跳过
-    const detail = store.getSessionDetail('a1', 's1');
+    const detail = await store.getSessionDetail('a1', 's1');
     assert.ok(detail, '会话应存在');
     const ids = new Set(detail.messages.map((m) => m.id));
     assert.ok(ids.has(msg1.id), '原 msg1 应保留');

@@ -35,7 +35,7 @@ function makeAssistant(overrides: Partial<AssistantProfile> = {}): AssistantProf
     frequencyPenalty: 0,
     streaming: true,
     enabledMcpServerIds: [],
-    pinned: false,
+    sortOrder: 0,
     isDeleted: false,
     lastInteractedAt: 0,
     createdAt: now,
@@ -49,7 +49,6 @@ type CommandHandler = (...args: unknown[]) => unknown;
 function createMockContext(overrides: Partial<ExtensionContext> = {}): ExtensionContext {
   return {
     repository: {
-      toggleAssistantPinned: () => undefined,
       getSelectedAssistantId: () => 'a1',
       getAssistantById: () => undefined,
       softDeleteAssistant: () => undefined,
@@ -113,6 +112,9 @@ const registeredCommands = new Map<string, CommandHandler>();
 const originalRegisterCommand = (vscode.commands as unknown as Record<string, unknown>).registerCommand;
 const originalShowWarningMessage = vscode.window.showWarningMessage;
 const originalShowInformationMessage = vscode.window.showInformationMessage;
+const originalShowSaveDialog = (vscode.window as unknown as Record<string, unknown>).showSaveDialog;
+const originalWorkspaceFs = (vscode.workspace as unknown as Record<string, unknown>).fs;
+const originalWorkspaceFolders = (vscode.workspace as unknown as Record<string, unknown>).workspaceFolders;
 
 function setupVscodeStubs() {
   registeredCommands.clear();
@@ -126,6 +128,9 @@ function restoreVscodeStubs() {
   (vscode.commands as unknown as { registerCommand: unknown }).registerCommand = originalRegisterCommand;
   vscode.window.showWarningMessage = originalShowWarningMessage;
   vscode.window.showInformationMessage = originalShowInformationMessage;
+  (vscode.window as unknown as Record<string, unknown>).showSaveDialog = originalShowSaveDialog;
+  (vscode.workspace as unknown as Record<string, unknown>).fs = originalWorkspaceFs;
+  (vscode.workspace as unknown as Record<string, unknown>).workspaceFolders = originalWorkspaceFolders;
 }
 
 // ─── registerAssistantManagementCommands ────────────────────────────
@@ -138,85 +143,18 @@ describe('registerAssistantManagementCommands', () => {
     const ctx = createMockContext();
     const disposables = registerAssistantManagementCommands(ctx);
 
+    // pin/unpin commands have been removed in favor of drag-and-drop sorting
     assert.equal(disposables.length, 7);
-    assert.ok(registeredCommands.has('chatbuddy.pinAssistant'));
-    assert.ok(registeredCommands.has('chatbuddy.unpinAssistant'));
     assert.ok(registeredCommands.has('chatbuddy.editAssistant'));
+    assert.ok(registeredCommands.has('chatbuddy.exportAssistant'));
+    assert.ok(registeredCommands.has('chatbuddy.renameAssistant'));
     assert.ok(registeredCommands.has('chatbuddy.softDeleteAssistant'));
     assert.ok(registeredCommands.has('chatbuddy.restoreAssistant'));
     assert.ok(registeredCommands.has('chatbuddy.hardDeleteAssistant'));
     assert.ok(registeredCommands.has('chatbuddy.emptyRecycleBin'));
-  });
-});
-
-// ─── pinAssistant / unpinAssistant ──────────────────────────────────
-
-describe('pinAssistant', () => {
-  beforeEach(setupVscodeStubs);
-  afterEach(restoreVscodeStubs);
-
-  test('toggles pinned state and refreshes', () => {
-    let toggleCalled = false;
-    let refreshed = false;
-    const assistant = makeAssistant();
-    const ctx = createMockContext({
-      repository: {
-        toggleAssistantPinned: (id: string) => {
-          toggleCalled = true;
-          assert.equal(id, assistant.id);
-        }
-      } as unknown as ExtensionContext['repository'],
-      refreshAll: () => { refreshed = true; }
-    });
-
-    registerAssistantManagementCommands(ctx);
-    const handler = registeredCommands.get('chatbuddy.pinAssistant')!;
-    handler(assistant.id);
-
-    assert.equal(toggleCalled, true);
-    assert.equal(refreshed, true);
-  });
-
-  test('no-ops when id is missing', () => {
-    let toggleCalled = false;
-    const ctx = createMockContext({
-      repository: {
-        toggleAssistantPinned: () => { toggleCalled = true; }
-      } as unknown as ExtensionContext['repository']
-    });
-
-    registerAssistantManagementCommands(ctx);
-    const handler = registeredCommands.get('chatbuddy.pinAssistant')!;
-    handler(undefined);
-
-    assert.equal(toggleCalled, false);
-  });
-});
-
-describe('unpinAssistant', () => {
-  beforeEach(setupVscodeStubs);
-  afterEach(restoreVscodeStubs);
-
-  test('toggles pinned state and refreshes', () => {
-    let toggleCalled = false;
-    let refreshed = false;
-    const assistant = makeAssistant();
-    const ctx = createMockContext({
-      repository: {
-        toggleAssistantPinned: (id: string) => {
-          toggleCalled = true;
-          assert.equal(id, assistant.id);
-        }
-      } as unknown as ExtensionContext['repository'],
-      refreshAll: () => { refreshed = true; }
-    });
-
-    registerAssistantManagementCommands(ctx);
-    const handler = registeredCommands.get('chatbuddy.unpinAssistant')!;
-    handler(assistant.id);
-
-    assert.equal(toggleCalled, true);
-    assert.equal(refreshed, true);
+    // 确保 pin/unpin 命令已被移除
+    assert.equal(registeredCommands.has('chatbuddy.pinAssistant'), false);
+    assert.equal(registeredCommands.has('chatbuddy.unpinAssistant'), false);
   });
 });
 
@@ -256,13 +194,16 @@ describe('editAssistant', () => {
       } as unknown as ExtensionContext['repository'],
       getRuntimeStrings: () => ({
         assistantEditDeletedBlocked: 'Cannot edit deleted assistant'
-      })
+      }),
+      vscodeServices: {
+        modal: {
+          showConfirm: async (message: string) => {
+            shownMessage = message;
+            return undefined;
+          }
+        }
+      } as unknown as ExtensionContext['vscodeServices']
     });
-
-    vscode.window.showWarningMessage = async (message: string) => {
-      shownMessage = message;
-      return undefined;
-    };
 
     registerAssistantManagementCommands(ctx);
     const handler = registeredCommands.get('chatbuddy.editAssistant')!;
@@ -541,13 +482,16 @@ describe('emptyRecycleBin', () => {
       } as unknown as ExtensionContext['repository'],
       getRuntimeStrings: () => ({
         recycleBinAlreadyEmpty: 'Already empty'
-      })
+      }),
+      vscodeServices: {
+        modal: {
+          showConfirm: async (message: string) => {
+            shownMessage = message;
+            return undefined;
+          }
+        }
+      } as unknown as ExtensionContext['vscodeServices']
     });
-
-    vscode.window.showInformationMessage = async (message: string) => {
-      shownMessage = message;
-      return undefined;
-    };
 
     registerAssistantManagementCommands(ctx);
     const handler = registeredCommands.get('chatbuddy.emptyRecycleBin')!;
@@ -573,11 +517,14 @@ describe('emptyRecycleBin', () => {
         disposePanelForAssistant: () => { disposeCalled = true; },
         openAssistantChat: () => undefined
       } as unknown as ExtensionContext['chatController'],
-      refreshAll: () => { refreshed = true; }
+      refreshAll: () => { refreshed = true; },
+      vscodeServices: {
+        modal: {
+          showWarningConfirm: async () => 'confirm',
+          showConfirm: async () => undefined
+        }
+      } as unknown as ExtensionContext['vscodeServices']
     });
-
-    vscode.window.showWarningMessage = async () => 'Empty';
-    vscode.window.showInformationMessage = async () => undefined;
 
     registerAssistantManagementCommands(ctx);
     const handler = registeredCommands.get('chatbuddy.emptyRecycleBin')!;
@@ -607,3 +554,112 @@ describe('emptyRecycleBin', () => {
     assert.equal(hardDeleteCalled, false);
   });
 });
+
+// ─── exportAssistant ────────────────────────────────────────────────
+
+describe('exportAssistant', () => {
+  beforeEach(setupVscodeStubs);
+  afterEach(restoreVscodeStubs);
+
+  test('blocks export for deleted assistant', async () => {
+    let saveDialogCalled = false;
+    const ctx = createMockContext({
+      repository: {
+        getAssistantById: () => makeAssistant({ isDeleted: true })
+      } as unknown as ExtensionContext['repository']
+    });
+    (vscode.window as unknown as Record<string, unknown>).showSaveDialog = async () => {
+      saveDialogCalled = true;
+      return undefined;
+    };
+
+    registerAssistantManagementCommands(ctx);
+    const handler = registeredCommands.get('chatbuddy.exportAssistant')!;
+    await handler('a1');
+
+    assert.equal(saveDialogCalled, false);
+  });
+
+  test('exports assistant to JSON file', async () => {
+    let writtenContent = '';
+    let shownMessage: string | undefined;
+    const assistant = makeAssistant();
+    const ctx = createMockContext({
+      repository: {
+        getAssistantById: () => assistant
+      } as unknown as ExtensionContext['repository'],
+      getRuntimeStrings: () => ({
+        assistantExportAction: 'Export Assistant',
+        assistantExportDone: 'Exported to {path}',
+        assistantExportFailed: 'Export failed',
+        assistantRole: 'Assistant'
+      }),
+      vscodeServices: {
+        modal: {
+          showConfirm: async (message: string) => {
+            shownMessage = message;
+            return undefined;
+          }
+        }
+      } as unknown as ExtensionContext['vscodeServices']
+    });
+
+    (vscode.window as unknown as Record<string, unknown>).showSaveDialog = async () =>
+      vscode.Uri.file('/tmp/assistant.json');
+    (vscode.workspace as unknown as { fs: unknown }).fs = {
+      writeFile: async (_uri: unknown, content: Uint8Array) => {
+        writtenContent = Buffer.from(content).toString('utf8');
+      }
+    };
+
+    registerAssistantManagementCommands(ctx);
+    const handler = registeredCommands.get('chatbuddy.exportAssistant')!;
+    await handler(assistant.id);
+
+    const parsed = JSON.parse(writtenContent);
+    assert.equal(parsed.schema, 'chatbuddy.assistant-export');
+    assert.equal(parsed.version, 1);
+    assert.equal(parsed.assistant.id, assistant.id);
+    assert.equal(parsed.assistant.name, assistant.name);
+    assert.ok(shownMessage?.includes('/tmp/assistant.json'));
+  });
+
+  test('stays silent when user cancels save dialog', async () => {
+    let writeFileCalled = false;
+    let showConfirmCalled = false;
+    const ctx = createMockContext({
+      repository: {
+        getAssistantById: () => makeAssistant()
+      } as unknown as ExtensionContext['repository'],
+      getRuntimeStrings: () => ({
+        assistantExportAction: 'Export Assistant',
+        assistantExportDone: 'Exported to {path}',
+        assistantExportFailed: 'Export failed',
+        assistantRole: 'Assistant'
+      }),
+      vscodeServices: {
+        modal: {
+          showConfirm: async () => {
+            showConfirmCalled = true;
+            return undefined;
+          }
+        }
+      } as unknown as ExtensionContext['vscodeServices']
+    });
+
+    (vscode.window as unknown as Record<string, unknown>).showSaveDialog = async () => undefined;
+    (vscode.workspace as unknown as { fs: unknown }).fs = {
+      writeFile: async () => {
+        writeFileCalled = true;
+      }
+    };
+
+    registerAssistantManagementCommands(ctx);
+    const handler = registeredCommands.get('chatbuddy.exportAssistant')!;
+    await handler('a1');
+
+    assert.equal(writeFileCalled, false);
+    assert.equal(showConfirmCalled, false);
+  });
+});
+

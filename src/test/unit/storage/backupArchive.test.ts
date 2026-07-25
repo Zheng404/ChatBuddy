@@ -192,7 +192,7 @@ test('createBackupArchive packages manifest metadata and restores payload from s
 
     const assistant = repository.createAssistant({ name: '归档测试助手' });
     const session = repository.createSession(assistant.id, '归档测试会话');
-    repository.appendMessage(assistant.id, session.id, {
+    await repository.appendMessage(assistant.id, session.id, {
       id: 'msg-archive',
       role: 'user',
       content: '打包导出测试',
@@ -206,7 +206,7 @@ test('createBackupArchive packages manifest metadata and restores payload from s
     storage.setKv('custom.multiline', 'line1\nline2\n', false);
     await storage.flush();
 
-    const backup = repository.exportBackupData();
+    const backup = await repository.exportBackupData();
     const archive = createBackupArchive(backup);
     const entries = await readZipArchiveEntries(archive);
     const restored = await extractBackupPayloadFromArchive(archive);
@@ -241,7 +241,7 @@ test('createBackupArchive packages manifest metadata and restores payload from s
 test('extractBackupPayloadFromArchive rejects archives missing required structured files', async () => {
   const { repository, cleanup } = await createRepository();
   try {
-    const backup = repository.exportBackupData();
+    const backup = await repository.exportBackupData();
     const archive = createBackupArchive(backup);
     const entries = await readZipArchiveEntries(archive);
     entries.delete('meta/state.core.json');
@@ -260,14 +260,14 @@ test('extractBackupPayloadFromArchive supports rooted structured archives from o
   try {
     const assistant = repository.createAssistant({ name: '旧版归档助手' });
     const session = repository.createSession(assistant.id, '旧版归档会话');
-    repository.appendMessage(assistant.id, session.id, {
+    await repository.appendMessage(assistant.id, session.id, {
       id: 'msg-legacy-archive',
       role: 'assistant',
       content: 'legacy rooted archive',
       timestamp: Date.now()
     });
 
-    const backup = repository.exportBackupData();
+    const backup = await repository.exportBackupData();
     const archive = createBackupArchive(backup);
     const legacyArchive = createNestedRootArchive(await readZipArchiveEntries(archive));
 
@@ -300,14 +300,14 @@ test('extractBackupPayloadFromArchive rejects archives with session index mismat
   try {
     const assistant = repository.createAssistant({ name: '索引测试助手' });
     const session = repository.createSession(assistant.id, '索引测试会话');
-    repository.appendMessage(assistant.id, session.id, {
+    await repository.appendMessage(assistant.id, session.id, {
       id: 'msg-index',
       role: 'assistant',
       content: '索引不一致测试',
       timestamp: Date.now()
     });
 
-    const archive = createBackupArchive(repository.exportBackupData());
+    const archive = createBackupArchive(await repository.exportBackupData());
     const entries = await readZipArchiveEntries(archive);
     const indexPayload = readArchiveJson<{ sessions: Array<Record<string, unknown>> }>(
       entries,
@@ -330,14 +330,14 @@ test('extractBackupPayloadFromArchive rejects archives with duplicate session id
   try {
     const assistant = repository.createAssistant({ name: '重复 ID 助手' });
     const session = repository.createSession(assistant.id, '重复 ID 会话');
-    repository.appendMessage(assistant.id, session.id, {
+    await repository.appendMessage(assistant.id, session.id, {
       id: 'msg-dup-id',
       role: 'user',
       content: 'duplicate session id',
       timestamp: Date.now()
     });
 
-    const archive = createBackupArchive(repository.exportBackupData());
+    const archive = createBackupArchive(await repository.exportBackupData());
     const entries = await readZipArchiveEntries(archive);
     const indexPayload = readArchiveJson<{ sessions: Array<Record<string, unknown>> }>(
       entries,
@@ -363,14 +363,14 @@ test('extractBackupPayloadFromArchive rejects archives with duplicate session fi
   try {
     const assistant = repository.createAssistant({ name: '重复文件助手' });
     const session = repository.createSession(assistant.id, '重复文件会话');
-    repository.appendMessage(assistant.id, session.id, {
+    await repository.appendMessage(assistant.id, session.id, {
       id: 'msg-dup-path',
       role: 'assistant',
       content: 'duplicate session file',
       timestamp: Date.now()
     });
 
-    const archive = createBackupArchive(repository.exportBackupData());
+    const archive = createBackupArchive(await repository.exportBackupData());
     const entries = await readZipArchiveEntries(archive);
     const indexPayload = readArchiveJson<{ sessions: Array<Record<string, unknown>> }>(
       entries,
@@ -396,14 +396,14 @@ test('extractBackupPayloadFromArchive rejects archives with malformed session js
   try {
     const assistant = repository.createAssistant({ name: 'JSONL 测试助手' });
     const session = repository.createSession(assistant.id, 'JSONL 测试会话');
-    repository.appendMessage(assistant.id, session.id, {
+    await repository.appendMessage(assistant.id, session.id, {
       id: 'msg-jsonl',
       role: 'user',
       content: '测试 JSONL',
       timestamp: Date.now()
     });
 
-    const archive = createBackupArchive(repository.exportBackupData());
+    const archive = createBackupArchive(await repository.exportBackupData());
     const entries = await readZipArchiveEntries(archive);
     entries.set(
       `sessions/${assistant.id}/${session.id}.jsonl`,
@@ -422,7 +422,7 @@ test('extractBackupPayloadFromArchive rejects archives with malformed session js
 test('extractBackupPayloadFromArchive rejects archives with newer backup version', async () => {
   const { repository, cleanup } = await createRepository();
   try {
-    const archive = createBackupArchive(repository.exportBackupData());
+    const archive = createBackupArchive(await repository.exportBackupData());
     const entries = await readZipArchiveEntries(archive);
     const manifest = readArchiveJson<Record<string, unknown>>(entries, BACKUP_ARCHIVE_MANIFEST_PATH);
     manifest.version = 999;
@@ -440,7 +440,7 @@ test('extractBackupPayloadFromArchive rejects archives with newer backup version
 test('extractBackupPayloadFromArchive rejects archives with newer layout version', async () => {
   const { repository, cleanup } = await createRepository();
   try {
-    const archive = createBackupArchive(repository.exportBackupData());
+    const archive = createBackupArchive(await repository.exportBackupData());
     const entries = await readZipArchiveEntries(archive);
     const manifest = readArchiveJson<Record<string, unknown>>(entries, BACKUP_ARCHIVE_MANIFEST_PATH);
     manifest.storage = {

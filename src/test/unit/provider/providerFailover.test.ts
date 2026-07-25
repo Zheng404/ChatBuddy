@@ -49,7 +49,7 @@ function createMockAssistant(overrides?: Partial<AssistantProfile>): AssistantPr
     frequencyPenalty: 0,
     streaming: true,
     enabledMcpServerIds: [],
-    pinned: false,
+    sortOrder: 0,
     isDeleted: false,
     createdAt: Date.now(),
     updatedAt: Date.now(),
@@ -116,6 +116,38 @@ describe('resolveFailoverChain', () => {
     assert.strictEqual(chain[0].config.providerId, 'openai');
   });
 
+  test('failover entries default streaming to true', () => {
+    const openai = createMockProvider('openai', true, ['gpt-4o']);
+    const gemini = createMockProvider('gemini', true, ['gemini-pro']);
+    const settings = createMockSettings([openai, gemini]);
+    const assistant = createMockAssistant({
+      modelRef: 'openai:gpt-4o',
+      failoverModelRefs: ['gemini:gemini-pro'],
+      failoverStreaming: undefined
+    });
+
+    const chain = resolveFailoverChain(settings, assistant);
+
+    assert.strictEqual(chain.length, 2);
+    assert.strictEqual(chain[0].config.streaming, undefined);
+    assert.strictEqual(chain[1].config.streaming, true);
+  });
+
+  test('failover entries respect explicit failoverStreaming=false', () => {
+    const openai = createMockProvider('openai', true, ['gpt-4o']);
+    const gemini = createMockProvider('gemini', true, ['gemini-pro']);
+    const settings = createMockSettings([openai, gemini]);
+    const assistant = createMockAssistant({
+      modelRef: 'openai:gpt-4o',
+      failoverModelRefs: ['gemini:gemini-pro'],
+      failoverStreaming: false
+    });
+
+    const chain = resolveFailoverChain(settings, assistant);
+
+    assert.strictEqual(chain[1].config.streaming, false);
+  });
+
   test('skips disabled providers', () => {
     const openai = createMockProvider('openai', true, ['gpt-4o']);
     const gemini = createMockProvider('gemini', false, ['gemini-pro']);
@@ -169,9 +201,7 @@ describe('resolveFailoverChain', () => {
       failoverModelRefs: ['gemini:gemini-pro'],
       temperature: 0.5,
       topP: 0.9,
-      maxTokens: 2048,
-      stopSequences: ['stop'],
-      seed: 42
+      maxTokens: 2048
     });
 
     const chain = resolveFailoverChain(settings, assistant);
@@ -181,8 +211,6 @@ describe('resolveFailoverChain', () => {
       assert.strictEqual(item.config.temperature, 0.5);
       assert.strictEqual(item.config.topP, 0.9);
       assert.strictEqual(item.config.maxTokens, 2048);
-      assert.deepStrictEqual(item.config.stopSequences, ['stop']);
-      assert.strictEqual(item.config.seed, 42);
     }
   });
 
@@ -237,36 +265,23 @@ describe('HttpError', () => {
   });
 });
 
-// ─── Bug 7: failover 配置应继承助手 overrides ───────────────────────
+// ─── Bug 7: failover 配置使用助手参数 ───────────────────────
 
-describe('resolveFailoverChain — assistant overrides inheritance (Bug 7)', () => {
-  test('failover configs inherit assistant overrides for apiKey, baseUrl, model, temperature', () => {
+describe('resolveFailoverChain — assistant parameter inheritance (Bug 7)', () => {
+  test('failover configs inherit assistant parameters', () => {
     const openai = createMockProvider('openai', true, ['gpt-4o']);
     const gemini = createMockProvider('gemini', true, ['gemini-pro']);
     const settings = createMockSettings([openai, gemini]);
     const assistant = createMockAssistant({
       modelRef: 'openai:gpt-4o',
       failoverModelRefs: ['gemini:gemini-pro'],
-      overrides: {
-        apiKey: 'override-key',
-        baseUrl: 'https://override.example.com/v1',
-        model: 'override-model',
-        temperature: 0.3
-      }
+      temperature: 0.3
     });
 
     const chain = resolveFailoverChain(settings, assistant);
 
     assert.strictEqual(chain.length, 2);
-    // 主链路 resolveProviderConfig 行为
-    assert.strictEqual(chain[0].config.apiKey, 'override-key');
-    assert.strictEqual(chain[0].config.baseUrl, 'https://override.example.com/v1');
-    assert.strictEqual(chain[0].config.modelId, 'override-model');
     assert.strictEqual(chain[0].config.temperature, 0.3);
-    // failover 也应继承 overrides（Bug 7 修复）
-    assert.strictEqual(chain[1].config.apiKey, 'override-key');
-    assert.strictEqual(chain[1].config.baseUrl, 'https://override.example.com/v1');
-    assert.strictEqual(chain[1].config.modelId, 'override-model');
     assert.strictEqual(chain[1].config.temperature, 0.3);
   });
 
@@ -282,7 +297,7 @@ describe('resolveFailoverChain — assistant overrides inheritance (Bug 7)', () 
     const chain = resolveFailoverChain(settings, assistant);
 
     assert.strictEqual(chain.length, 2);
-    // 无 overrides 时使用 provider 自身配置
+    // 使用 provider 自身配置
     assert.strictEqual(chain[1].config.apiKey, 'test-key');
     assert.strictEqual(chain[1].config.baseUrl, 'https://api.test.com/v1');
     assert.strictEqual(chain[1].config.modelId, 'gemini-pro');

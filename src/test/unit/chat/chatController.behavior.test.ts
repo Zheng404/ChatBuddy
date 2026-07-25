@@ -62,7 +62,7 @@ function createAssistant(id: string, name: string): AssistantProfile {
     frequencyPenalty: 0,
     streaming: true,
     enabledMcpServerIds: [],
-    pinned: false,
+    sortOrder: 0,
     isDeleted: false,
     createdAt: now,
     updatedAt: now,
@@ -300,4 +300,185 @@ test('stream state post scheduling is throttled and flush posts immediately', as
   assert.equal(postStateCount, 2);
 
   t.mock.timers.reset();
+});
+
+test('多面板生成态可见性隔离：仅拥有生成的面板 isGenerating=true', async () => {
+  const assistantA = createAssistant('a-1', 'Assistant 1');
+  const assistantB = createAssistant('a-2', 'Assistant 2');
+  const assistants = new Map([
+    [assistantA.id, assistantA],
+    [assistantB.id, assistantB]
+  ]);
+  let selectedAssistantId = assistantA.id;
+  const settings = createSettings('multi');
+  const statePayloads = new Map<FakePanel, Array<{ type: string; payload: { isGenerating?: boolean } }>>();
+
+  const repository = {
+    getSelectedAssistant: () => assistants.get(selectedAssistantId),
+    getAssistantById: (id: string) => assistants.get(id),
+    setSelectedAssistant: (id: string) => {
+      selectedAssistantId = id;
+    },
+    getSettings: () => settings,
+    getModelOptions: () => [],
+    getVersion: () => 0,
+    getState: () => ({
+      groups: [{ id: 'default', name: 'Default', kind: 'default', createdAt: 1, updatedAt: 1 }],
+      assistants: [assistantA, assistantB],
+      templates: [],
+      settings,
+      sessionPanelCollapsed: false,
+      collapsedGroupIds: []
+    }),
+    getSessionsForAssistant: () => [],
+    getSelectedSession: () => undefined,
+    createSession: (assistantId: string) => ({ id: `sess-${assistantId}`, assistantId }),
+    getMcpProbeCache: () => undefined,
+    resolveModelOption: () => undefined
+  };
+  const mcpRuntime = { getServerSummaries: () => [] };
+
+  const originalCreatePanel = (vscode.window as { createWebviewPanel?: unknown }).createWebviewPanel;
+  (vscode.window as unknown as { createWebviewPanel: (...args: unknown[]) => FakePanel }).createWebviewPanel = () => {
+    const panel = createFakePanel();
+    statePayloads.set(panel, []);
+    panel.webview.postMessage = async (message: unknown) => {
+      statePayloads.get(panel)?.push(message as { type: string; payload: { isGenerating?: boolean } });
+      return true;
+    };
+    return panel;
+  };
+
+  try {
+    const controller = new ChatController(
+      repository as unknown as ConstructorParameters<typeof ChatController>[0],
+      {} as ConstructorParameters<typeof ChatController>[1],
+      mcpRuntime as unknown as ConstructorParameters<typeof ChatController>[2],
+      vscode.Uri.file('/tmp/chatbuddy-test'),
+      makeVscodeServices()
+    );
+    const controllerProxy = controller as unknown as {
+      _isGenerating: boolean;
+      generatingAssistantId: string | undefined;
+      postState: (error?: string, context?: { panel: FakePanel; assistantId?: string }) => Promise<void>;
+      panelManager: { markPanelReady: (panel: FakePanel) => void };
+      openAssistantChat: (assistantId?: string) => void;
+    };
+
+    controllerProxy.openAssistantChat(assistantA.id);
+    controllerProxy.openAssistantChat(assistantB.id);
+    const [panelA, panelB] = [...statePayloads.keys()];
+    controllerProxy.panelManager.markPanelReady(panelA);
+    controllerProxy.panelManager.markPanelReady(panelB);
+
+    // 模拟 assistantA 正在生成
+    controllerProxy._isGenerating = true;
+    controllerProxy.generatingAssistantId = assistantA.id;
+
+    await controllerProxy.postState(undefined, { panel: panelA, assistantId: assistantA.id });
+    await controllerProxy.postState(undefined, { panel: panelB, assistantId: assistantB.id });
+
+    const lastPayloadA = statePayloads.get(panelA)?.at(-1)?.payload;
+    const lastPayloadB = statePayloads.get(panelB)?.at(-1)?.payload;
+    assert.equal(lastPayloadA?.isGenerating, true, '拥有生成的面板应显示 isGenerating=true');
+    assert.equal(lastPayloadB?.isGenerating, false, '未持有生成的面板应显示 isGenerating=false');
+
+    // 兼容路径：未跟踪 generatingAssistantId 时回退为全局生成态
+    controllerProxy.generatingAssistantId = undefined;
+    await controllerProxy.postState(undefined, { panel: panelB, assistantId: assistantB.id });
+    const fallbackPayloadB = statePayloads.get(panelB)?.at(-1)?.payload;
+    assert.equal(fallbackPayloadB?.isGenerating, true, '未跟踪时应回退为全局生成态');
+  } finally {
+    if (originalCreatePanel) {
+      (vscode.window as { createWebviewPanel: unknown }).createWebviewPanel = originalCreatePanel;
+    } else {
+      delete (vscode.window as { createWebviewPanel?: unknown }).createWebviewPanel;
+    }
+  }
+});
+
+test('关闭非生成面板不应中止其他面板的生成', () => {
+  const assistantA = createAssistant('a-1', 'Assistant 1');
+  const assistantB = createAssistant('a-2', 'Assistant 2');
+  const assistants = new Map([
+    [assistantA.id, assistantA],
+    [assistantB.id, assistantB]
+  ]);
+  let selectedAssistantId = assistantA.id;
+  const settings = createSettings('multi');
+  const panels: FakePanel[] = [];
+
+  const repository = {
+    getSelectedAssistant: () => assistants.get(selectedAssistantId),
+    getAssistantById: (id: string) => assistants.get(id),
+    setSelectedAssistant: (id: string) => {
+      selectedAssistantId = id;
+    },
+    getSettings: () => settings,
+    getModelOptions: () => [],
+    getVersion: () => 0,
+    getState: () => ({
+      groups: [{ id: 'default', name: 'Default', kind: 'default', createdAt: 1, updatedAt: 1 }],
+      assistants: [assistantA, assistantB],
+      templates: [],
+      settings,
+      sessionPanelCollapsed: false,
+      collapsedGroupIds: []
+    }),
+    getSessionsForAssistant: () => [],
+    getSelectedSession: () => undefined,
+    createSession: (assistantId: string) => ({ id: `sess-${assistantId}`, assistantId }),
+    getMcpProbeCache: () => undefined,
+    resolveModelOption: () => undefined
+  };
+  const mcpRuntime = { getServerSummaries: () => [] };
+
+  const originalCreatePanel = (vscode.window as { createWebviewPanel?: unknown }).createWebviewPanel;
+  (vscode.window as unknown as { createWebviewPanel: (...args: unknown[]) => FakePanel }).createWebviewPanel = () => {
+    const panel = createFakePanel();
+    panels.push(panel);
+    return panel;
+  };
+
+  try {
+    const controller = new ChatController(
+      repository as unknown as ConstructorParameters<typeof ChatController>[0],
+      {} as ConstructorParameters<typeof ChatController>[1],
+      mcpRuntime as unknown as ConstructorParameters<typeof ChatController>[2],
+      vscode.Uri.file('/tmp/chatbuddy-test'),
+      makeVscodeServices()
+    );
+    const controllerProxy = controller as unknown as {
+      _isGenerating: boolean;
+      generatingAssistantId: string | undefined;
+      abortReason: string | undefined;
+      abortController: AbortController | undefined;
+      openAssistantChat: (assistantId?: string) => void;
+    };
+
+    controllerProxy.openAssistantChat(assistantA.id);
+    controllerProxy.openAssistantChat(assistantB.id);
+    const [panelA, panelB] = panels;
+
+    controllerProxy._isGenerating = true;
+    controllerProxy.generatingAssistantId = assistantA.id;
+    controllerProxy.abortController = new AbortController();
+
+    // 关闭 assistantB 的面板，不应中断 assistantA 的生成
+    panelB.dispose();
+    assert.equal(controllerProxy._isGenerating, true, '关闭非生成面板后生成态应保持');
+    assert.equal(controllerProxy.abortController?.signal.aborted, false, '非生成面板的关闭不应触发 abort');
+    assert.equal(controllerProxy.abortReason, undefined, '非生成面板的关闭不应设置 abortReason');
+
+    // 关闭 assistantA 的面板，应触发停止生成
+    panelA.dispose();
+    assert.equal(controllerProxy.abortController?.signal.aborted, true, '生成面板的关闭应触发 abort');
+    assert.equal(controllerProxy.abortReason, 'manual', '生成面板的关闭应设置 abortReason');
+  } finally {
+    if (originalCreatePanel) {
+      (vscode.window as { createWebviewPanel: unknown }).createWebviewPanel = originalCreatePanel;
+    } else {
+      delete (vscode.window as { createWebviewPanel?: unknown }).createWebviewPanel;
+    }
+  }
 });
