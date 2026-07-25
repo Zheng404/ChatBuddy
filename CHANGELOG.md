@@ -10,6 +10,10 @@ The format is based on Keep a Changelog, but kept intentionally simple for this 
 
 #### Added
 
+- `webviewPureScripts.ts`: single-source pure frontend functions (`messageDigest`, MCP clone/signature helpers) injected into webviews and directly tested via `node:vm` — first unit tests covering WebView frontend logic.
+- Multi-panel generation isolation test (panel owning the generation vs. others).
+- Regression tests: LRU eviction safety for session storage (8 cases), `shiftEnter` round-trip (sanitizer + legacy migration + structured persist), LRUCache unit tests incl. eviction guard, `escapeHtml`/`escapeHtmlAttr` incl. host/frontend parity via `node:vm`, settings persist failure propagation, persist retry success path.
+- Missing i18n keys for settings dropdown placeholders (`selectLanguagePlaceholder` etc.) and CustomSelect internals (placeholder/search/empty), fixing English-only fallbacks.
 - WebView lazy loading: Mermaid (~28KB) and KaTeX (~288KB) libraries load on-demand only when content contains diagrams or math formulas.
 - CI coverage gate via Node.js native `--experimental-test-coverage` (40% lines, 40% functions, 30% branches threshold).
 - LRUCache utility class for efficient memory management.
@@ -26,12 +30,24 @@ The format is based on Keep a Changelog, but kept intentionally simple for this 
 
 #### Changed
 
+- Refactored all remaining complexity hotspots below the ESLint limit (all `complexity` exemptions removed): `handleSettingsMessage` 60→<10 and `routeChatControllerWebviewMessage` 53→<10 via type-safe dispatch tables (mapped-type exhaustiveness checked at compile time); `sanitizeAssistant` 47→<30 via 4 extracted field normalizers; `validateSnapshot` 43→<20 via sub-validators; `resolveModelBindingConfig` 41→<15 via a shared `clampGenerationParams` helper (also DRYs up `resolveProviderConfig`).
+- Settings center `syncState` now skips the full `renderAll()` (20 render functions) when the pushed state signature is unchanged, preventing redundant DOM rebuilds and input-focus loss.
+- Extracted `TemplateStateService` from `ChatStateRepository` (1105→1046 lines), matching the existing domain-service pattern.
+- ESLint rules raised from `warn` to `error` (`no-explicit-any`, `no-unused-vars`, type-aware rules, `complexity`/`max-depth`); fixed or explicitly justified all 177 warnings to reach zero (`vscodeAdapter.ts` boundary has a documented file-level exemption).
+- Raised CI coverage gate from 40/40/30 to 70/55/70 (lines/functions/branches).
+- Deduplicated frontend `escapeHtml` and `showToast` implementations: sidebar now reuses `getHtmlEscaperScript()`/`getToastScript()` (single source of truth).
+- Split session export helpers out of `extension/shared.ts` into `extension/sessionExport.ts` (SRP).
+- Tightened `localResourceRoots` to `[]` for settings center and assistant editor panels (all resources inlined; matches the chat panel's restriction philosophy).
+- `generateLocaleAwareManifest.cjs` skips writing when package.json content is unchanged (idempotent, no mtime/diff noise).
+- Removed dead code: `sessionStoreLegacy.ts`, `schemas.ts` (zod was its only consumer — dependency removed), `trackDeleted*` callbacks (never wired), unused modal compat helpers (`createCompatShow*`, `FallbackModalService`).
+- Localized previously hardcoded UI strings: CustomSelect placeholder/search/empty state, MCP group picker placeholder, chat search/attach button titles.
+- Docs synced to code reality (sidebar has a single WebviewViewProvider with main/recycleBin modes, no `sidebarViewSessions/Settings` files, `RuntimeStrings` is a `Record<string, string>` alias, no `test/integration/` dir): `AGENTS.md`, `ARCHITECTURE.md`, `WEBVIEW_PROTOCOL.md`, `CONTRIBUTING.md`, `DEVELOPMENT.md`.
 - **BREAKING**: Removed cross-IDE shared storage sync feature. Extension now uses default VS Code globalStorage exclusively. SQLite migration support retained until v0.5.0.
 - **BREAKING**: Removed backup encryption feature (AES-256-GCM) to simplify backup pipeline.
 - Request timeout default changed from 300s to unlimited (no timeout). Added "No Limit" option to the timeout settings dropdown.
 - Migrated ESLint to v9 flat config.
 - Reorganized test directory into modular structure (unit/chat/, unit/provider/, etc.).
-- Upgraded dependencies: zod 4.4.3, katex 0.17.0, mermaid 11.15.0, typescript 5.8.0.
+- Upgraded dependencies: katex 0.17.0, mermaid 11.15.0, typescript 5.8.0. Removed the unused `zod` dependency (its only schema was never wired into validation).
 - Converted mammoth and JSZip to dynamic imports to reduce activation memory.
 - Refactored `sendMessage()` from 417 lines into 10 focused private methods.
 - Replaced 29 unsafe `innerHTML` assignments with `textContent`/DOM API.
@@ -45,7 +61,6 @@ The format is based on Keep a Changelog, but kept intentionally simple for this 
 - Replaced the broken `c8` coverage tool with Node.js native `--experimental-test-coverage`; removed `c8` from devDependencies.
 - Removed dead code: `parseProviderApiKeysStore`, `parsePersistedStateLiteStore` (stateHelpers.ts), `capabilityLabelSuffix` (modelCatalog.ts), and the entire `utils/guard.ts` module (`isString`/`isObject`/`isNumber`/`isBoolean`/`isNonEmptyArray` — 0 business usage).
 - Extracted `truncateFileContent()` static helper in `ChatController`, eliminating duplicated size/line truncation logic between document-parsing and plain-text file paths in `selectFiles`.
-- Extracted legacy SQLite migration helpers (`parseToolRounds`/`parseImages`/`mapLegacyMessageRow`) into `compassStorage/sessionStoreLegacy.ts`, decoupling them from the `CompassSessionStore` runtime state.
 - Introduced `postMessageSafely()` helper in `utils/error.ts`; replaced 10 repetitive `.then(undefined, () => {})` webview postMessage swallowers across 6 files with the explicit helper.
 - Added `console.debug` logging to 2 silent catch blocks in WebView scripts (`webviewChatScriptEvents.ts` popup positioning, `webviewChatScriptUi.ts` MCP health chip render) for debuggability without breaking defensive fallbacks.
 - Added 3 preventive ESLint rules (`switch-exhaustiveness-check`, `await-thenable`, `no-return-await`) with zero new warnings after fixing the 3 missing switch cases and 1 redundant `return await` they surfaced.
@@ -65,6 +80,14 @@ The format is based on Keep a Changelog, but kept intentionally simple for this 
 - Fixed benchmark test no-async-promise-executor warning.
 - Fixed `persist` silently dropping concurrent updates (persistDirty flag).
 - Fixed regenerate message count off-by-one.
+- **Data loss (P0)**: sessions evicted from the 50-session LRU cache were silently wiped on disk by unconditional full rewrites in `persist()`. `persist()` now skips untouched sessions; evicted clean sessions are lazily reloaded from disk; dirty sessions are protected by a new LRU eviction guard.
+- Multi-panel generation visibility: only the panel owning the active generation shows `isGenerating=true`; other panels stay interactive and receive an explicit `generationBusy` notice when their actions are blocked by the single-generation constraint.
+- Migration resilience preserved: settings persist failures during migration are caught and deferred to snapshot validation (SQLite recovery semantics unchanged).
+- Search silently missed sessions evicted from the LRU cache — the inverted index now covers all sessions (built from the complete message set at load).
+- `sendShortcut: shiftEnter` was silently reset to `enter` by settings normalization (`stateSanitizers.ts` + legacy storage migration path).
+- OCR fallback race: OCR requests captured the previous generation's abort controller (stale/aborted signal could silently drop pasted images, and stop had no effect during OCR). Generation state and AbortController are now initialized before the OCR fallback.
+- Persist retry was undermined: `settingsStore.persist()` swallowed write errors so `executeWithRetry` never fired. It now throws on write failure (keeping the dirty flag), and `ChatStorage.flush()` propagates failures so the retry path actually works.
+- 9 stale extension command tests broke after the modal refactor (they stubbed `vscode.window.*` while commands use `vscodeServices.modal.*`); tests updated to the new modal API.
 
 #### Performance
 
@@ -78,6 +101,10 @@ The format is based on Keep a Changelog, but kept intentionally simple for this 
 
 #### 新增
 
+- `webviewPureScripts.ts`：单一数据源的纯前端函数（`messageDigest`、MCP 克隆/签名助手），注入 WebView 并通过 `node:vm` 直接测试——WebView 前端逻辑的首批单元测试。
+- 多面板生成态隔离测试（持有生成的面板 vs 其他面板）。
+- 回归测试：会话存储 LRU 淘汰安全性（8 例）、`shiftEnter` 往返（归一化 + legacy 迁移 + 结构化持久化）、LRUCache 单元测试（含淘汰守卫）、`escapeHtml`/`escapeHtmlAttr`（含 `node:vm` 前后端一致性）、设置持久化失败传播、重试成功路径。
+- 补全设置下拉占位符的 i18n key（`selectLanguagePlaceholder` 等）与 CustomSelect 组件内部文案（placeholder/搜索/空态），修复仅有英文兜底的问题。
 - WebView 懒加载：Mermaid (~28KB) 和 KaTeX (~288KB) 仅在内容包含图表或数学公式时按需加载。
 - CI 覆盖率门禁改用 Node.js 原生 `--experimental-test-coverage`（40% 行覆盖、40% 函数覆盖、30% 分支覆盖阈值）。
 - LRUCache 工具类，用于高效内存管理。
@@ -94,12 +121,24 @@ The format is based on Keep a Changelog, but kept intentionally simple for this 
 
 #### 变更
 
+- 全部剩余复杂度热点重构至 ESLint 阈值以下（豁免注释清零）：`handleSettingsMessage` 60→<10 与 `routeChatControllerWebviewMessage` 53→<10 改为类型安全的 dispatch 表（映射类型编译期穷尽检查）；`sanitizeAssistant` 47→<30 提取 4 个字段归一化函数；`validateSnapshot` 43→<20 拆分子校验器；`resolveModelBindingConfig` 41→<15 共享 `clampGenerationParams` 助手（同时 DRY 掉 `resolveProviderConfig` 的重复 clamp 块）。
+- 设置中心 `syncState` 在推送状态签名未变化时跳过全量 `renderAll()`（20 个渲染函数），避免冗余 DOM 重建与输入焦点丢失。
+- 从 `ChatStateRepository` 提取 `TemplateStateService`（1105→1046 行），与既有领域服务模式一致。
+- ESLint 规则从 `warn` 升级为 `error`（`no-explicit-any`、`no-unused-vars`、类型感知规则、`complexity`/`max-depth`）；修复或显式豁免全部 177 处告警至零（`vscodeAdapter.ts` 边界文件带注释说明的文件级豁免）。
+- CI 覆盖率门禁从 40/40/30 提高到 70/55/70（行/函数/分支）。
+- 去重前端 `escapeHtml` 与 `showToast` 实现：侧边栏统一复用 `getHtmlEscaperScript()`/`getToastScript()`（单一数据源）。
+- 会话导出辅助函数从 `extension/shared.ts` 拆分到 `extension/sessionExport.ts`（SRP）。
+- 设置中心与助手编辑器面板 `localResourceRoots` 收紧为 `[]`（资源全部内联，与聊天面板的限制策略一致）。
+- `generateLocaleAwareManifest.cjs` 在 package.json 内容未变化时跳过写入（幂等，无 mtime/diff 噪音）。
+- 清理死代码：`sessionStoreLegacy.ts`、`schemas.ts`（zod 是其唯一消费者——依赖已移除）、`trackDeleted*` 回调（从未接线）、未使用的 modal 兼容辅助函数（`createCompatShow*`、`FallbackModalService`）。
+- 修复硬编码 UI 文案的 i18n 泄漏：CustomSelect placeholder/搜索/空态、MCP 分组选择占位符、聊天搜索/附件按钮 title。
+- 文档同步到代码现状（侧边栏为单一 WebviewViewProvider main/recycleBin 双模式、不存在 `sidebarViewSessions/Settings` 文件、`RuntimeStrings` 是 `Record<string, string>` 别名、无 `test/integration/` 目录）：`AGENTS.md`、`ARCHITECTURE.md`、`WEBVIEW_PROTOCOL.md`、`CONTRIBUTING.md`、`DEVELOPMENT.md`。
 - **破坏性变更**：移除跨 IDE 共享存储同步功能。扩展现在仅使用默认 VS Code globalStorage。SQLite 迁移支持保留至 v0.5.0。
 - **破坏性变更**：移除备份加密功能（AES-256-GCM），简化备份流程。
 - 请求超时默认值从 300 秒改为无限制。超时设置下拉列表新增"无限制"选项。
 - ESLint 迁移到 v9 平铺配置。
 - 测试目录重组为模块化结构（unit/chat/、unit/provider/ 等）。
-- 依赖升级：zod 4.4.3、katex 0.17.0、mermaid 11.15.0、typescript 5.8.0。
+- 依赖升级：katex 0.17.0、mermaid 11.15.0、typescript 5.8.0。移除未使用的 `zod` 依赖（唯一的 schema 从未接入校验流程）。
 - mammoth 和 JSZip 改为动态导入，减少激活内存占用。
 - `sendMessage()` 从 417 行重构为 10 个聚焦的私有方法。
 - 29 个不安全的 `innerHTML` 赋值改为 `textContent`/DOM API。
@@ -113,7 +152,6 @@ The format is based on Keep a Changelog, but kept intentionally simple for this 
 - 用 Node.js 原生 `--experimental-test-coverage` 替换损坏的 `c8` 覆盖率工具；从 devDependencies 移除 `c8`。
 - 清理死代码：`parseProviderApiKeysStore`、`parsePersistedStateLiteStore`（stateHelpers.ts）、`capabilityLabelSuffix`（modelCatalog.ts），以及整个 `utils/guard.ts` 模块（`isString`/`isObject`/`isNumber`/`isBoolean`/`isNonEmptyArray`，0 业务使用）。
 - 提取 `truncateFileContent()` 静态方法到 `ChatController`，消除 `selectFiles` 中文档解析与纯文本两条路径的重复截断逻辑。
-- 将遗留 SQLite 迁移辅助函数（`parseToolRounds`/`parseImages`/`mapLegacyMessageRow`）提取到 `compassStorage/sessionStoreLegacy.ts`，使其与 `CompassSessionStore` 运行时状态解耦。
 - 新增 `postMessageSafely()` 辅助函数（utils/error.ts）；将 6 个文件中 10 处重复的 `.then(undefined, () => {})` webview 投递吞错替换为该显式 helper。
 - 为 WebView 脚本中 2 处静默 catch 块添加 `console.debug` 日志（`webviewChatScriptEvents.ts` 弹窗定位、`webviewChatScriptUi.ts` MCP 健康芯片渲染），提升可调试性且不破坏防御性兜底。
 - 新增 3 条预防性 ESLint 规则（`switch-exhaustiveness-check`、`await-thenable`、`no-return-await`），修复其发现的 3 处 switch 遗漏 case 和 1 处多余 `return await` 后实现零新增告警。
@@ -133,6 +171,14 @@ The format is based on Keep a Changelog, but kept intentionally simple for this 
 - 修复 benchmark 测试 no-async-promise-executor 警告。
 - 修复 `persist` 静默丢弃并发更新（persistDirty 标志）。
 - 修复 regenerate 消息计数 off-by-one 错误。
+- **数据丢失（P0）**：被 50 会话 LRU 缓存淘汰的会话会被 `persist()` 的无条件全量重写静默清空磁盘文件。`persist()` 现在跳过未变更的干净会话；被淘汰的干净会话从磁盘惰性重载；脏会话受新增 LRU 淘汰守卫保护。
+- 多面板生成态可见性隔离：仅拥有当前生成的面板显示 `isGenerating=true`；其他面板保持可交互，其操作被单生成约束阻止时会收到明确的 `generationBusy` 提示。
+- 迁移容错保持：迁移期间的设置持久化失败会被捕获并延后到快照校验统一判定（SQLite 恢复语义不变）。
+- 修复搜索静默遗漏被 LRU 淘汰会话的问题——倒排索引现在覆盖全部会话（load 时基于完整消息集构建）。
+- 修复 `sendShortcut: shiftEnter` 被设置归一化静默重置为 `enter`（`stateSanitizers.ts` 与 legacy 存储迁移路径两处）。
+- 修复 OCR 降级竞态：OCR 请求持有上一代生成的中止控制器（过期/已中止信号可能静默丢弃粘贴的图片，且 OCR 期间无法响应停止）。生成态与 AbortController 现在在 OCR 降级之前初始化。
+- 修复持久化重试被架空：`settingsStore.persist()` 内部吞掉写错误导致 `executeWithRetry` 从不触发。现在写失败时抛出错误（保留 dirty），且 `ChatStorage.flush()` 把失败传播给调用方，重试路径真正生效。
+- 修复 9 个 Modal 重构后的过时扩展命令测试（测试仍在 stub `vscode.window.*`，而命令已改用 `vscodeServices.modal.*`）；测试已更新为新的 modal API。
 
 #### 性能
 

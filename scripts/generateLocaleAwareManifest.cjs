@@ -24,8 +24,23 @@ function readJson(filePath) {
   return JSON.parse(fs.readFileSync(filePath, 'utf8'));
 }
 
-function writeJson(filePath, value) {
-  fs.writeFileSync(filePath, `${JSON.stringify(value, null, 2)}\n`);
+/**
+ * 幂等写入：内容与现有一致时跳过，避免 precompile 每次都改写 package.json
+ * 产生 mtime/格式化 diff 噪音。
+ */
+function writeJsonIfChanged(filePath, value) {
+  const next = `${JSON.stringify(value, null, 2)}\n`;
+  let current;
+  try {
+    current = fs.readFileSync(filePath, 'utf8');
+  } catch {
+    current = undefined;
+  }
+  if (current === next) {
+    return false;
+  }
+  fs.writeFileSync(filePath, next);
+  return true;
 }
 
 function buildGeneratedCommands(data) {
@@ -90,7 +105,10 @@ function main() {
     ];
   }
 
-  writeJson(packageJsonPath, packageJson);
+  const written = writeJsonIfChanged(packageJsonPath, packageJson);
+  if (!written) {
+    console.log('[generateLocaleAwareManifest] package.json unchanged, skip write');
+  }
 }
 
 main();

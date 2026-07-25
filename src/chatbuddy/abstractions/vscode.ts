@@ -670,6 +670,7 @@ export interface ExtensionService {
   readonly extensionContext: ExtensionContext;
 
   /** 获取所有扩展 */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- 与 vscode.d.ts 官方签名 Extension<any> 保持一致
   readonly all: readonly Extension<any>[];
 }
 
@@ -750,6 +751,7 @@ export interface Extension<T> {
   readonly extensionUri: Uri;
   readonly extensionPath: string;
   readonly isActive: boolean;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- 与 vscode.d.ts 官方签名 packageJSON: any 保持一致
   readonly packageJSON: any;
   readonly exports: T | undefined;
   activate(): Thenable<T>;

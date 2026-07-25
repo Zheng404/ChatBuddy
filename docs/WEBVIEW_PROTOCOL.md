@@ -1,13 +1,13 @@
 # ChatBuddy WebView 通信协议
 
-> 最后更新：2026-06-18
+> 最后更新：2026-07-18
 
 本文档描述 ChatBuddy 中 Extension Host 与 WebView 之间的双向消息协议。
 
 ChatBuddy 使用三套独立的 WebView 通信协议：
 1. **聊天面板协议** — `ChatController` ↔ 聊天 WebView
 2. **设置中心协议** — `SettingsCenterPanelController` ↔ 设置中心 WebView
-3. **侧边栏协议** — `BaseSidebarViewProvider` ↔ 4 个侧边栏 Webview View（settings / assistants / recycleBin / sessions）
+3. **侧边栏协议** — `BaseSidebarViewProvider` ↔ 助手侧边栏 Webview View（assistantsView，main/recycleBin 双模式）
 
 ---
 
@@ -270,7 +270,9 @@ WebView                         Extension Host
 
 ## 侧边栏 Webview 通信协议
 
-4 个侧边栏 view（settings / assistants / recycleBin / sessions）均为自定义 Webview View，通过统一的轻量协议与 Extension Host 通信。所有 view 继承自抽象基类 `BaseSidebarViewProvider<TState, TMessage>`（`sidebarViewBase.ts`），消息联合类型定义在 `sidebarViewTypes.ts`。
+助手侧边栏 view（`chatbuddy.assistantsView`）是唯一的侧边栏 Webview View，通过运行时模式切换支持主视图（main）与回收站（recycleBin）两种形态，由 `AssistantsSidebarViewProvider` 提供。它继承自抽象基类 `BaseSidebarViewProvider<TState, TMessage>`（`sidebarViewBase.ts`），消息联合类型定义在 `sidebarViewTypes.ts`。
+
+> 会话管理已迁移至聊天 WebView 内的浮出面板（走聊天面板协议）；设置中心是独立 WebviewPanel（走设置中心协议）。两者均不经过侧边栏协议。
 
 ### 协议特点
 
@@ -286,6 +288,7 @@ WebView                         Extension Host
 | `invokeCommand` | `command: string, args?: unknown[]` | 转发右键菜单等命令到 Host（id-based） |
 | `toggleGroupCollapse` | `groupId: string, collapsed: boolean` | 切换分组折叠状态 |
 | `search` | `keyword: string` | 搜索过滤（助手/会话） |
+| `modalResult` | `id: string, result: ModalResult` | Webview 内 Modal 的结果回传（路由到 Host 端 ModalService） |
 
 ### Host → Webview (Outbound)
 
@@ -332,10 +335,8 @@ type SidebarInbound =
   | { type: 'ready' }
   | { type: 'invokeCommand'; command: string; args?: unknown[] }
   | { type: 'toggleGroupCollapse'; groupId: string; collapsed: boolean }
-  | { type: 'search'; keyword: string };
-
-// 侧边栏 view 种类标识
-type SidebarViewKind = 'assistants' | 'sessions' | 'recycleBin' | 'settings';
+  | { type: 'search'; keyword: string }
+  | { type: 'modalResult'; id: string; result: ModalResult };
 ```
 
 > 参考源码：`src/chatbuddy/sidebarViewTypes.ts`、`src/chatbuddy/sidebarViewBase.ts`。

@@ -33,7 +33,7 @@ chatbuddy/ — 业务核心层（状态、聊天、提供商、MCP、存储、�
 | **MCP 运行时** | `mcpRuntime.ts` | MCP 服务器连接（stdio/SSE/HTTP），ESM-only |
 | **存储层** | `compassStorage/` | 多文件 JSON/JSONL 结构化存储，原子写入 |
 | **渲染层** | `webview*.ts` | WebView HTML/CSS/JS 代码生成 |
-| **侧边栏视图** | `sidebarView*.ts` + `sidebarViewJs/` | 4 个侧边栏 WebviewViewProvider（设置/助手/回收站/会话） |
+| **侧边栏视图** | `sidebarView*.ts` + `sidebarViewJs/` | 1 个侧边栏 WebviewViewProvider（assistantsView，main/recycleBin 双模式） |
 | **设置中心** | `settingsCenter*.ts` | 设置面板 + 助手编辑器 |
 | **国际化** | `i18n/` | 中英双语，运行时切换 |
 | **工具函数** | `utils/` | 纯函数优先，零外部依赖 |
@@ -54,14 +54,14 @@ src/
 ├── extension/                # 适配层
 │   ├── commands.ts           # 命令注册聚合
 │   ├── panelControllers.ts   # 面板控制器
+│   ├── sessionExport.ts      # 会话/备份导出辅助（从 shared.ts 拆分）
 │   ├── sidebarViewProviders.ts # 侧边栏 WebviewViewProvider 工厂
 │   └── *Commands.ts          # 各域命令模块
 ├── chatbuddy/                # 业务核心层
 │   ├── types.ts              # 全局类型定义
 │   ├── constants.ts          # 常量
-│   ├── schemas.ts            # Zod 模式
 │   ├── stateRepository.ts    # 状态仓库主入口
-│   ├── stateRepository*.ts   # 3 个领域子服务 + 导入导出 + 辅助工具
+│   ├── stateRepository*.ts   # 4 个领域子服务（助手/会话/持久化/模板）+ 导入导出 + 辅助工具
 │   ├── chatController.ts     # 聊天控制器主入口
 │   ├── chatController*.ts    # 7 个子模块（含 Webview 路由、MCP 操作、状态缓存）
 │   ├── providerClient.ts     # 提供商客户端主入口
@@ -71,7 +71,7 @@ src/
 │   ├── mcpUtils.ts           # MCP 工具函数
 │   ├── modelCatalog.ts       # 模型目录
 │   ├── modelCapability*.ts   # 模型能力推断
-│   ├── webview*.ts           # WebView 渲染（8+ 文件 + CSS 模块）
+│   ├── webview*.ts           # WebView 渲染（8+ 文件 + CSS 模块 + webviewPureScripts 纯函数脚本）
 │   ├── settingsCenter*.ts    # 设置中心
 │   ├── settingsCenterJs/     # 设置中心前端 JS（21 个根目录条目，含 eventListeners/ 子目录，共 29 个 TS 文件）
 │   ├── compassStorage/       # Compass 存储层（9 文件）
@@ -82,14 +82,11 @@ src/
 │   ├── sidebarViewStyles.ts  # 侧边栏共享样式（VS Code CSS 变量）
 │   ├── sidebarViewHtml.ts    # 侧边栏 HTML 骨架组装
 │   ├── sidebarViewSorters.ts # 侧边栏排序逻辑
-│   ├── sidebarViewSettings.ts # 设置侧边栏 WebviewViewProvider
-│   ├── sidebarViewAssistants.ts # 助手侧边栏 WebviewViewProvider（含回收站模式）
-│   ├── sidebarViewSessions.ts # 会话侧边栏 WebviewViewProvider
-│   ├── sidebarViewJs/        # 侧边栏前端 JS（index/assistants/sessions/settings/contextMenu/searchBox/treeList/shared）
+│   ├── sidebarViewAssistants.ts # 助手侧边栏 WebviewViewProvider（main/recycleBin 双模式）
+│   ├── sidebarViewJs/        # 侧边栏前端 JS（index/assistants/shared/treeList/contextMenu/searchBox）
 │   └── ...
 └── test/                     # 测试文件
     ├── unit/                 # 单元测试（按域分子目录）
-    ├── integration/          # 集成测试
     ├── benchmark/            # 性能基准测试
     └── fixtures/             # 测试夹具
 ```
@@ -114,8 +111,8 @@ src/
 ### 类型安全
 
 - 严格 TypeScript 模式（`strict: true`）
-- 使用 Zod 进行运行时验证（`schemas.ts`）
-- 充分利用类型守卫（`utils/guard.ts`）
+- 运行时输入通过 `stateSanitizers.ts` 的防御式归一化函数校验
+- 利用控制流收窄与判别联合（`RuntimeLocale`、`ProviderKind` 等字面量联合类型）
 
 ## 常见任务
 
@@ -129,9 +126,11 @@ src/
 
 ### 添加新字符串（i18n）
 
-1. `types.ts` 的 `RuntimeStrings` 接口添加字段
-2. `i18n/strings.en.ts` 添加英文翻译
-3. `i18n/strings.zh-CN.ts` 添加中文翻译
+1. `i18n/strings.en.ts` 添加英文翻译
+2. `i18n/strings.zh-CN.ts` 添加中文翻译
+
+> 注意：`RuntimeStrings` 是 `Record<string, string>` 类型别名（`types.ts`），key 无编译期检查，
+> 两个词典文件的 key 必须手工保持一致。
 
 ### 修改状态
 
@@ -162,6 +161,12 @@ describe('myFeature', () => {
 });
 ```
 
+**前端字符串脚本测试（vm eval）**：WebView 前端 JS 以字符串模板为单一数据源，通过 `node:vm` 评估注入脚本验证行为（参考 `webviewPureScripts.test.ts`、`webviewMarkdownXss.test.ts`）。
+
+**DOM 依赖测试（jsdom）**：依赖浏览器 API（`DOMParser`/`XMLSerializer` 等）的前端函数（如 `sanitizeSvg`），引入 `jsdom` 注入 DOM 环境后 vm eval（参考 `webviewSanitizeSvg.test.ts`）。
+
+**测试统计**：当前 618 用例全部通过（`npm run test:unit` 实时统计），覆盖 storage/state/provider/chat/mcp/utils/extension/settingsCenter 各域，含 XSS 注入、并发文件锁、Gemini 工具调用、删除竞态等专项。
+
 ## 关键依赖
 
 | 包 | 用途 | 注意 |
@@ -169,12 +174,13 @@ describe('myFeature', () => {
 | `@modelcontextprotocol/client` | MCP 客户端 | ESM-only，动态 `import()` |
 | `katex` | 数学公式渲染 | WebView 内联加载 |
 | `mermaid` | 图表渲染 | WebView 内联加载 |
-| `zod` | 运行时类型验证 | — |
 | `sql.js` | 旧版 SQLite 迁移 | 仅迁移用，不用于主存储 |
 | `pdf-parse` | PDF 文本提取 | — |
 | `mammoth` | DOCX 文本提取 | — |
 | `jszip` | ZIP 备份压缩 | — |
 | `@cfworker/json-schema` | JSON Schema 验证 | — |
+
+> **测试用依赖（devDependencies）**：`jsdom`（+ `@types/jsdom`）为依赖浏览器 DOM API 的前端函数（如 `sanitizeSvg`）提供测试 DOM 环境，不影响生产包体积。
 
 ## 已知问题与注意事项
 
@@ -182,7 +188,10 @@ describe('myFeature', () => {
 - **WebView 重注入**: 脚本重注入时不能使用顶层 `return`，改用 `vscode.postMessage`
 - **超时竞态**: 中断生成时先 `setAbortReason` 再 `abort()`
 - **持久化竞态**: `persistDirty` 标志防止并发状态变更丢失
-- **MCP 删除竞态**: `recentlyDeletedMcpServerIds` 防止 WebView 重新引入已删除 server
+- **MCP 删除竞态**: `recentlyDeletedMcpServerIds` 防止 WebView 重新引入已删除 server（已覆盖单元测试）
+- **多窗口并发写入**: `withFileLock` 跨进程锁串行化 persist；多 IDE 共享 globalStorage 已缓解（极端并发仍建议单窗口）
+- **会话 I/O 全异步**: `ensureSessionMessages` 及全部 sessionStore / chatStorage / SessionStateService 写入方法已 async 化，长对话不再阻塞 Extension Host 主线程（调用链需 await）
+- **搜索索引内存**: `searchIndex` 在 `MAX_SEARCH_INDEX_TOKENS`（200k）超限时剔除低频 token 保护内存
 - **文件附件 token 溢出**: 减小「上下文数」设置（默认 16→4-8）
 - **开发数据重置**: 删除 `~/.config/Code/User/globalStorage/Zheng404.chatbuddy/`
 

@@ -5,7 +5,16 @@
 export class LRUCache<K, V> {
   private cache = new Map<K, V>();
 
-  constructor(private readonly maxSize: number) {
+  /**
+   * @param maxSize Maximum number of entries to keep.
+   * @param canEvict Optional eviction guard: keys for which it returns false are
+   *   never evicted. When every entry is protected, the cache is allowed to grow
+   *   beyond maxSize (correctness takes priority over the memory bound).
+   */
+  constructor(
+    private readonly maxSize: number,
+    private readonly canEvict?: (key: K) => boolean
+  ) {
     if (maxSize <= 0) {
       throw new Error('LRUCache maxSize must be positive');
     }
@@ -25,10 +34,14 @@ export class LRUCache<K, V> {
     if (this.cache.has(key)) {
       this.cache.delete(key);
     } else if (this.cache.size >= this.maxSize) {
-      // Evict least recently used (first item)
-      const firstKey = this.cache.keys().next().value;
-      if (firstKey !== undefined) {
-        this.cache.delete(firstKey);
+      // Evict the least recently used entry that the guard allows to evict.
+      // Protected entries are skipped; if all are protected the cache overflows.
+      for (const candidate of this.cache.keys()) {
+        if (this.canEvict && !this.canEvict(candidate)) {
+          continue;
+        }
+        this.cache.delete(candidate);
+        break;
       }
     }
     this.cache.set(key, value);

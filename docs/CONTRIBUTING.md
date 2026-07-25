@@ -1,6 +1,6 @@
 # ChatBuddy 贡献指南
 
-> 最后更新：2026-06-18
+> 最后更新：2026-07-18
 
 本文档帮助开发者快速搭建 ChatBuddy 的开发环境并参与贡献。
 
@@ -195,7 +195,6 @@ ChatBuddy/
 │   │   ├── utils/              ← 工具函数
 │   │   │   ├── index.ts
 │   │   │   ├── id.ts
-│   │   │   ├── guard.ts
 │   │   │   ├── error.ts
 │   │   │   ├── math.ts
 │   │   │   ├── fs.ts
@@ -205,6 +204,8 @@ ChatBuddy/
 │   │   │   ├── retry.ts
 │   │   │   ├── provider.ts
 │   │   │   ├── locale.ts
+│   │   │   ├── lruCache.ts
+│   │   │   ├── vscode.ts
 │   │   │   └── logger.ts
 │   │   │
 │   │   ├── sidebarViewBase.ts          ← 侧边栏 WebviewView 抽象基类
@@ -212,15 +213,11 @@ ChatBuddy/
 │   │   ├── sidebarViewStyles.ts        ← 侧边栏共享样式（VS Code CSS 变量）
 │   │   ├── sidebarViewHtml.ts          ← 侧边栏 HTML 骨架
 │   │   ├── sidebarViewSorters.ts       ← 侧边栏排序逻辑
-│   │   ├── sidebarViewSettings.ts      ← 设置侧边栏 Webview View Provider
-│   │   ├── sidebarViewAssistants.ts    ← 助手侧边栏 Webview View Provider（含回收站模式）
-│   │   ├── sidebarViewSessions.ts      ← 会话侧边栏 Webview View Provider
+│   │   ├── sidebarViewAssistants.ts    ← 助手侧边栏 Webview View Provider（main/recycleBin 双模式）
 │   │   ├── sidebarViewJs/              ← 侧边栏前端 JS
 │   │   │   ├── index.ts
 │   │   │   ├── shared.ts
 │   │   │   ├── assistants.ts
-│   │   │   ├── sessions.ts
-│   │   │   ├── settings.ts
 │   │   │   ├── contextMenu.ts
 │   │   │   ├── searchBox.ts
 │   │   │   └── treeList.ts
@@ -235,8 +232,7 @@ ChatBuddy/
 │   │   ├── codiconUtils.ts
 │   │   ├── panelIcon.ts
 │   │   ├── streamAccumulator.ts
-│   │   ├── toastTheme.ts
-│   │   └── schemas.ts
+│   │   └── toastTheme.ts
 │   │
 │   └── test/                   ← 测试文件
 │       ├── setup.ts
@@ -248,7 +244,6 @@ ChatBuddy/
 │       │   ├── mcp/
 │       │   ├── extension/
 │       │   └── utils/
-│       ├── integration/       ← 集成测试
 │       ├── benchmark/         ← 性能基准测试
 │       └── fixtures/          ← 测试夹具
 │
@@ -413,7 +408,6 @@ src/test/
 │   ├── mcp/                 ← MCP 运行时相关
 │   ├── extension/           ← 命令层相关
 │   └── utils/               ← 工具函数相关
-├── integration/             ← 集成测试
 ├── benchmark/               ← 性能基准测试
 └── fixtures/                ← 测试夹具
 ```

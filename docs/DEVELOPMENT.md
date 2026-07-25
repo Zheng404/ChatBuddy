@@ -1,6 +1,6 @@
 # ChatBuddy 开发指南
 
-> 最后更新：2026-06-18
+> 最后更新：2026-07-25
 
 本文档是 ChatBuddy VS Code 扩展的**一站式开发参考**。
 
@@ -40,7 +40,7 @@ npm run compile
 | `npm run test` | 运行 lint + 编译 + 单元测试 |
 | `npm run test:unit` | 仅运行单元测试（脚本会自动前置 `compile`，无需手动编译） |
 | `npm run test:coverage` | 覆盖率报告（Node.js 原生 `--experimental-test-coverage`，文本输出） |
-| `npm run test:coverage:ci` | CI 覆盖率阈值检查（lines=40/functions=40/branches=30） |
+| `npm run test:coverage:ci` | CI 覆盖率阈值检查（lines=70/functions=55/branches=70） |
 | `npm run test:watch` | 监听模式测试（nodemon） |
 | `npm run benchmark` | 性能基准测试 |
 | `npm run lint` | ESLint 检查（ESLint 9 flat config） |

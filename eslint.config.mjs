@@ -13,22 +13,25 @@ export default tseslint.config(
       }
     },
     rules: {
-      '@typescript-eslint/no-unused-vars': ['warn', { argsIgnorePattern: '^_', varsIgnorePattern: '^_' }],
-      '@typescript-eslint/no-explicit-any': 'warn',
+      '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_', varsIgnorePattern: '^_' }],
+      '@typescript-eslint/no-explicit-any': 'error',
       'prefer-const': 'error',
       // Bug prevention: catch missing switch cases, invalid await, redundant return await
-      '@typescript-eslint/switch-exhaustiveness-check': 'warn',
-      '@typescript-eslint/await-thenable': 'warn',
-      'no-return-await': 'warn',
-      // Complexity guardrails: flag extreme hotspots (inherent complexity left as-is)
-      'complexity': ['warn', 40],
-      'max-depth': ['warn', 5]
+      '@typescript-eslint/switch-exhaustiveness-check': 'error',
+      '@typescript-eslint/await-thenable': 'error',
+      'no-return-await': 'error',
+      // Complexity guardrails: flag extreme hotspots (known tech debt is marked
+      // with per-function eslint-disable comments; new hotspots now fail CI)
+      'complexity': ['error', 40],
+      'max-depth': ['error', 5]
     }
   },
   {
     files: ['src/test/**/*.ts'],
     rules: {
-      '@typescript-eslint/no-require-imports': 'off'
+      '@typescript-eslint/no-require-imports': 'off',
+      // 测试中的 mock/stub 广泛使用 as any 属于惯例，不强制约束
+      '@typescript-eslint/no-explicit-any': 'off'
     }
   },
   {

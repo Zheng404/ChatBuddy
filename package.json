@@ -81,16 +81,13 @@
         "title": "%chatbuddy.command.deleteGroup%"
       },
       {
-        "command": "chatbuddy.pinAssistant",
-        "title": "%chatbuddy.command.pinAssistant%"
-      },
-      {
-        "command": "chatbuddy.unpinAssistant",
-        "title": "%chatbuddy.command.unpinAssistant%"
-      },
-      {
         "command": "chatbuddy.editAssistant",
         "title": "%chatbuddy.command.editAssistant%"
+      },
+      {
+        "command": "chatbuddy.exportAssistant",
+        "title": "%chatbuddy.command.exportAssistant%",
+        "icon": "$(export)"
       },
       {
         "command": "chatbuddy.collapseAllAssistants",
@@ -198,22 +195,6 @@
         "command": "chatbuddy.expandAllAssistants.uiZh",
         "title": "全部展开",
         "icon": "$(expand-all)"
-      },
-      {
-        "command": "chatbuddy.pinAssistant.uiEn",
-        "title": "Pin"
-      },
-      {
-        "command": "chatbuddy.pinAssistant.uiZh",
-        "title": "置顶"
-      },
-      {
-        "command": "chatbuddy.unpinAssistant.uiEn",
-        "title": "Unpin"
-      },
-      {
-        "command": "chatbuddy.unpinAssistant.uiZh",
-        "title": "取消置顶"
       },
       {
         "command": "chatbuddy.editAssistant.uiEn",
@@ -444,22 +425,6 @@
           "when": "false"
         },
         {
-          "command": "chatbuddy.pinAssistant.uiEn",
-          "when": "false"
-        },
-        {
-          "command": "chatbuddy.pinAssistant.uiZh",
-          "when": "false"
-        },
-        {
-          "command": "chatbuddy.unpinAssistant.uiEn",
-          "when": "false"
-        },
-        {
-          "command": "chatbuddy.unpinAssistant.uiZh",
-          "when": "false"
-        },
-        {
           "command": "chatbuddy.editAssistant.uiEn",
           "when": "false"
         },
@@ -591,7 +556,7 @@
     "test:unit": "npm run compile && node --require ./out/test/setup.js --test out/test/unit/**/*.test.js",
     "benchmark": "node --require ./out/test/setup.js --test out/test/benchmark/**/*.bench.js",
     "test:coverage": "npm run compile && node --require ./out/test/setup.js --test --experimental-test-coverage --test-coverage-include='out/chatbuddy/**/*.js' --test-coverage-exclude='out/test/**' out/test/unit/**/*.test.js",
-    "test:coverage:ci": "npm run compile && node --require ./out/test/setup.js --test --experimental-test-coverage --test-coverage-include='out/chatbuddy/**/*.js' --test-coverage-exclude='out/test/**' --test-coverage-lines=40 --test-coverage-functions=40 --test-coverage-branches=30 out/test/unit/**/*.test.js",
+    "test:coverage:ci": "npm run compile && node --require ./out/test/setup.js --test --experimental-test-coverage --test-coverage-include='out/chatbuddy/**/*.js' --test-coverage-exclude='out/test/**' --test-coverage-lines=70 --test-coverage-functions=55 --test-coverage-branches=70 out/test/unit/**/*.test.js",
     "test:watch": "nodemon --watch src --ext ts --exec 'npm run compile && npm run test:unit'",
     "test": "npm run lint && npm run compile && npm run test:unit",
     "package": "vsce package",
@@ -600,15 +565,17 @@
     "publish:all": "npm run publish:vscode && npm run publish:openvsx"
   },
   "devDependencies": {
+    "@eslint/js": "^9.0.0",
+    "@types/jsdom": "^28.0.3",
     "@types/node": "^22.19.19",
     "@types/sql.js": "^1.4.11",
     "@types/vscode": "1.120.0",
-    "@eslint/js": "^9.0.0",
     "@vscode/vsce": "^3.9.1",
-    "typescript-eslint": "^8.0.0",
     "eslint": "^9.0.0",
+    "jsdom": "^29.1.1",
     "ovsx": "^0.10.11",
-    "typescript": "^5.8.0"
+    "typescript": "^5.8.0",
+    "typescript-eslint": "^8.0.0"
   },
   "dependencies": {
     "@cfworker/json-schema": "^4.1.1",
@@ -618,7 +585,6 @@
     "mammoth": "^1.12.0",
     "mermaid": "^11.15.0",
     "pdf-parse": "^2.4.5",
-    "sql.js": "^1.14.1",
-    "zod": "^4.4.3"
+    "sql.js": "^1.14.1"
   }
 }

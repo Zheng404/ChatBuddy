@@ -1,6 +1,6 @@
 # ChatBuddy 存储文档
 
-> 最后更新：2026-06-18
+> 最后更新：2026-07-25
 
 本文档描述 ChatBuddy 的数据持久化机制，包括 Compass 结构化存储格式、文件布局、迁移策略和备份恢复。
 
@@ -326,7 +326,7 @@ Provider API Key 单独存储（与状态分离）：
 管理结构化状态文件的读写，核心职责：
 
 - **加载**：从 6 个 JSON 文件并行加载，验证结构
-- **持久化**：原子写入 6 个文件 + 提交标记
+- **持久化**：原子写入 6 个文件 + 提交标记；写前对全部 6 文件创建快照（每 key 独立、各保留 3 代），崩溃恢复时优先还原而非默认空值
 - **转换**：`PersistedStateLite` ↔ `StructuredStateDocument` 双向转换
 - **兼容层**：支持旧版单文件 JSON 状态（`legacyStatePayload`）
 - **API Key 管理**：单独读写 `providers.api-keys.json`
@@ -336,10 +336,20 @@ Provider API Key 单独存储（与状态分离）：
 管理会话数据的读写，核心职责：
 
 - **加载**：读取索引文件 + 所有 `.jsonl` 会话文件
-- **持久化**：原子写入索引 + 清理孤儿文件
+- **持久化**：原子写入索引 + 清理孤儿文件（受 `ChatStorage.enqueuePersist` 的 `withFileLock` 跨进程锁保护，串行化多 IDE 窗口并发写入）
 - **CRUD**：会话的创建、读取、更新、删除、搜索
 - **消息操作**：追加、更新、截断、删除消息
 - **验证**：检查索引完整性、文件一致性
+
+**内存与增量写入机制**：
+
+| 机制 | 说明 |
+|------|------|
+| **LRU 消息缓存** | 内存中最多驻留 50 个会话的消息（`MAX_SESSIONS_IN_MEMORY`），超出时淘汰最久未使用的干净会话 |
+| **淘汰守卫** | 存在未持久化变更（pendingAppends/pendingRewrites）的脏会话禁止淘汰；全脏时允许超容量（正确性优先于内存上限） |
+| **惰性重载** | 被淘汰的干净会话在访问时从磁盘**异步**重载（`ensureSessionMessages` 为 async），保证任何操作都基于完整消息且不阻塞 Extension Host 主线程（调用链需 await） |
+| **增量持久化** | `persist()` 仅写入有变更的会话（pendingAppends 追加 / pendingRewrites 全量重写），跳过干净会话——既避免无谓重写，也防止被淘汰会话被不完整的内存数据覆盖 |
+| **搜索索引** | 倒排索引在 `load()` 时基于完整消息集构建，覆盖全部会话（含未驻留内存的）；token 数超过 `MAX_SEARCH_INDEX_TOKENS`（200k）时剔除低频 token 控制内存 |
 
 ### `CompassKvStore` (`kvStore.ts`)
 

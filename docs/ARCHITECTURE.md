@@ -1,6 +1,6 @@
 # ChatBuddy 架构文档
 
-> 最后更新：2026-06-18
+> 最后更新：2026-07-25
 
 本文档描述 ChatBuddy VS Code 扩展的整体架构、模块分层和数据流。
 
@@ -62,13 +62,13 @@ ChatBuddy 是一个 VS Code 侧边栏扩展，提供多助手 AI 聊天功能。
 
 1. **全局异常兜底**：注册 `unhandledRejection` 处理器，静默忽略 VS Code 生命周期中的良性错误
 2. **依赖注入**：按顺序创建 Repository → ProviderClient → McpRuntime → ChatController
-3. **视图构建**：创建 4 个侧边栏 WebviewView Provider（settings / assistants / recycleBin / sessions）
+3. **视图构建**：创建侧边栏 WebviewView Provider（assistantsView，main/recycleBin 双模式）
 4. **面板控制器**：初始化 SettingsCenterPanelController 和 AssistantEditorPanelController
 5. **命令注册**：将所有命令注册到 VS Code 命令系统
 6. **订阅管理**：通过 `context.subscriptions` 统一管理资源释放
 
 关键类型：
-- `ActivationSidebarViewProviders` — 设置、助手、回收站、会话 4 个侧边栏 Webview View Provider
+- `ActivationSidebarViewProviders` — 助手侧边栏 Webview View Provider（主视图 + 回收站模式）
 - `PanelControllers` — 设置中心和助手编辑器面板控制器
 
 ### 2. 命令层 (`src/extension/`)
@@ -262,8 +262,11 @@ MCP 模块是 ESM-only，通过动态 `import()` 在运行时加载。
 | 机制 | 说明 |
 |------|------|
 | **persistDirty 标志** | `persistScheduled` 去重期间累积变更，完成后自动重触发，防止更新丢失 |
+| **失败重试** | `executeWithRetry`（3 次递增退避）；`settingsStore.persist()` 写失败时抛出（保留 dirty），`ChatStorage.flush()` 将失败传播给调用方，保证重试路径真正生效 |
 | **API keys 独立写入** | 结构化文件与 API keys 文件分别 try-catch，互不影响 |
-| **竞态保护** | `recentlyDeletedProviderIds` / `recentlyDeletedMcpServerIds` 防止 WebView 竞态重建 |
+| **竞态保护** | `recentlyDeletedProviderIds` / `recentlyDeletedMcpServerIds` 防止 WebView 竞态重建（已覆盖单元测试） |
+| **跨进程文件锁** | `withFileLock`（O_EXCL 锁文件 + stale 检测）在 `enqueuePersist` 串行化多 IDE 窗口的并发写入，避免全量重写互相覆盖 |
+| **全量快照恢复** | `createPrePersistSnapshot` 备份全部 6 个结构化文件（每 key 独立快照、各保留 3 代），崩溃恢复时优先从快照还原 providers/mcp 等完整数据，而非默认空值 |
 
 ### WebView 状态同步流
 
@@ -290,15 +293,13 @@ ChatController
 
 **`AssistantsSidebarViewProvider`** (`sidebarViewAssistants.ts`)
 
-助手侧边栏 Webview View Provider，同时服务于两个视图：
-- **主视图** (`assistantsView`) — 显示活跃助手（默认分组 + 自定义分组）
-- **回收站视图** (`recycleBinView`) — 显示已删除的助手
+唯一的侧边栏 Webview View Provider（注册于 `chatbuddy.assistantsView`），通过运行时模式切换服务于两种视图：
+- **主视图模式** (`main`) — 显示活跃助手（默认分组 + 自定义分组），支持搜索、分组折叠
+- **回收站模式** (`recycle`) — 显示已删除的助手，支持恢复/彻底删除
 
 通过 webview 内自定义菜单替代原 `view/item/context` 右键菜单，渲染分组与助手列表，交互通过 `postMessage` 与 Extension Host 通信。
 
-**`SessionsSidebarViewProvider`** (`sidebarViewSessions.ts`)
-
-会话侧边栏 Webview View Provider，显示当前选中助手的所有会话。支持搜索过滤。
+**会话管理**不占用独立侧边栏视图，已迁移至聊天 WebView 内的浮出面板（`webviewChatJs/sessionPanel.ts`）；**设置中心**是独立的 WebviewPanel，同样不经过侧边栏。
 
 ### 设置中心
 
@@ -354,12 +355,12 @@ getChatWebviewHtml()
 
 ### 侧边栏 Webview 渲染体系
 
-4 个侧边栏 view（settings / assistants / recycleBin / sessions）同样使用 WebviewViewProvider 渲染，与聊天面板和设置中心共用 CSP / postMessage / codicon 模式，但走独立的轻量协议。
+侧边栏 view（assistantsView，main/recycleBin 双模式）同样使用 WebviewViewProvider 渲染，与聊天面板和设置中心共用 CSP / postMessage / codicon 模式，但走独立的轻量协议。
 
 - **抽象基类**：`BaseSidebarViewProvider<TState, TMessage>`（`sidebarViewBase.ts`）封装 ready 握手、全量状态推送、显式清空搜索与资源释放。
 - **共享基建**：`sidebarViewStyles.ts`（VS Code CSS 变量）、`sidebarViewHtml.ts`（HTML 骨架）、`sidebarViewSorters.ts`（排序逻辑）、`sidebarViewTypes.ts`（消息联合类型）。
-- **前端 JS**：`sidebarViewJs/` 下按职责拆分（index / assistants / sessions / settings / contextMenu / searchBox / treeList / shared）。
-- **具体 Provider**：`sidebarViewSettings.ts`、`sidebarViewAssistants.ts`（同时服务助手视图与回收站视图）、`sidebarViewSessions.ts`。
+- **前端 JS**：`sidebarViewJs/` 下按职责拆分（index / assistants / shared / treeList / contextMenu / searchBox）。
+- **具体 Provider**：`sidebarViewAssistants.ts`（同时服务助手主视图与回收站模式）。
 
 侧边栏右键菜单不再使用原生 `view/item/context`，改为 Webview 内自定义右键菜单，命令通过 `{type:'invokeCommand', command, args}` 消息回传 Host，Host 端命令 handler 统一改为 id-based 签名。
 
