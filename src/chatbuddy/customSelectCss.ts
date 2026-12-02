@@ -99,15 +99,18 @@ export const CUSTOM_SELECT_STYLE = `
                 transform var(--duration-fast, 120ms) ease;
   }
 
-  .custom-select.open .custom-select-dropdown {
-    opacity: 1;
-    visibility: visible;
-    transform: translateY(0);
-  }
-
   /* 向上展开时，面板从下方滑入，保持与向下展开对称的视觉过渡 */
   .custom-select-dropdown.dropup {
     transform: translateY(4px);
+  }
+
+  /* 打开态用面板自身类名标记：打开时面板会 portal 到 body，
+     后代选择器（.custom-select.open .custom-select-dropdown）不再匹配；
+     置于 .dropup 之后，同等特异性下覆盖其位移，保持滑入过渡 */
+  .custom-select-dropdown.open {
+    opacity: 1;
+    visibility: visible;
+    transform: translateY(0);
   }
 
   /* ─── 下拉选项 ──────────────────────────────────────────────────── */

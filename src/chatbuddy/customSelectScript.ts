@@ -236,13 +236,21 @@ export const CUSTOM_SELECT_SCRIPT = `
       });
     }
 
-    // 点击外部关闭（dropdown 仍在 container 内，container.contains 已覆盖 dropdown 点击）
+    // 点击外部关闭（打开时下拉面板会被 portal 到 body，需同时排除面板内的点击）
     this._documentClickHandler = function(e) {
-      if (!self.container.contains(e.target)) {
+      if (!self.container.contains(e.target) && !(self.dropdown && self.dropdown.contains(e.target))) {
         self.close();
       }
     };
     document.addEventListener('click', this._documentClickHandler);
+
+    // Escape 统一收起（弹窗自身的 Escape 关闭逻辑互不干扰，close 幂等）
+    this._documentKeyHandler = function(e) {
+      if (e.key === 'Escape' && self.isOpen) {
+        self.close();
+      }
+    };
+    document.addEventListener('keydown', this._documentKeyHandler);
 
     // 窗口尺寸变化时重新定位下拉面板
     this._windowResizeHandler = function() {
@@ -299,7 +307,15 @@ export const CUSTOM_SELECT_SCRIPT = `
   CustomSelect.prototype.open = function() {
     if (this.isOpen || this.disabled) return;
     this.isOpen = true;
+    // Portal 到 body：position:fixed 的包含块会被 transform/filter 祖先（如弹窗卡片的
+    // scale 动画）劫持为该祖先，导致空间按卡片计算、面板被裁剪或飞出。
+    // 挂到 body 下后 fixed 恒以视口定位，配合视口坐标计算在所有场景一致。
+    if (this.dropdown.parentNode !== document.body) {
+      document.body.appendChild(this.dropdown);
+    }
     this.container.classList.add('open');
+    // 面板自身也标记打开态：portal 到 body 后已脱离容器，容器上的 open 类无法作用到面板样式
+    this.dropdown.classList.add('open');
     this.trigger.setAttribute('aria-expanded', 'true');
     this._positionDropdown();
     this.focusedIndex = this.filteredItems.findIndex(function(item) { return item.value === this.value; }.bind(this));
@@ -314,40 +330,42 @@ export const CUSTOM_SELECT_SCRIPT = `
 
   CustomSelect.prototype._positionDropdown = function() {
     if (!this.dropdown) return;
+    // 容器可能已被重渲染移除（如设置中心 stateSync 重绘），此时直接收起避免孤儿面板
+    if (!this.container.isConnected) {
+      this.close();
+      return;
+    }
     var rect = this.container.getBoundingClientRect();
-    // position:fixed 在存在 transform/filter/perspective 等祖先时会相对该祖先定位，
-    // 而非视口。检测包含块祖先并补偿偏移，同时以其边界约束可用空间，
-    // 修复弹窗内的下拉错位与裁剪问题。
-    var cb = this._findFixedContainingBlock();
-    var cbRect = cb ? cb.getBoundingClientRect() : null;
-    var boundTop = cbRect ? cbRect.top : 0;
-    var boundBottom = cbRect ? cbRect.bottom : window.innerHeight;
-    var boundLeft = cbRect ? cbRect.left : 0;
-    var boundRight = cbRect ? cbRect.right : window.innerWidth;
+    var vw = window.innerWidth;
+    var vh = window.innerHeight;
     // 测量下拉面板预期高度（visibility:hidden 仍占据布局，offsetHeight 可测）
     var estHeight = Math.min(this.dropdown.offsetHeight || 280, 280);
     var gap = 4;
-    var spaceBelow = boundBottom - rect.bottom;
-    var spaceAbove = rect.top - boundTop;
+    var margin = 8;
+    var spaceBelow = vh - rect.bottom;
+    var spaceAbove = rect.top;
     // 下方空间不足且上方更充裕时向上展开（修复底部控件下拉被截断）
     var openDownward = spaceBelow >= estHeight + gap || spaceBelow >= spaceAbove;
     var top, maxHeight;
     if (openDownward) {
       top = rect.bottom + gap;
-      maxHeight = spaceBelow - gap - 8;
+      maxHeight = spaceBelow - gap - margin;
     } else {
-      top = rect.top - estHeight - gap;
-      maxHeight = spaceAbove - gap - 8;
+      maxHeight = spaceAbove - gap - margin;
+      // 先施加高度截断，再实测面板高度定位，保证底边恰好贴住触发器上方
+      // （若用估算高度定位，面板实际更矮时底边会越过触发器造成遮挡）
+      this.dropdown.style.maxHeight = Math.max(120, maxHeight) + 'px';
+      var measured = this.dropdown.offsetHeight || estHeight;
+      top = Math.max(gap, rect.top - measured - gap);
     }
-    top -= boundTop;
-    var left = rect.left - boundLeft;
+    var left = rect.left;
     var width = rect.width;
-    // 横向溢出保护
-    if (boundLeft + left + width > boundRight - 8) {
-      left = (boundRight - width - 8) - boundLeft;
+    // 横向溢出保护（相对视口）
+    if (left + width > vw - margin) {
+      left = vw - width - margin;
     }
-    if (boundLeft + left < 8) {
-      left = 8 - boundLeft;
+    if (left < margin) {
+      left = margin;
     }
     this.dropdown.style.top = top + 'px';
     this.dropdown.style.left = left + 'px';
@@ -356,33 +374,19 @@ export const CUSTOM_SELECT_SCRIPT = `
     this.dropdown.classList.toggle('dropup', !openDownward);
   };
 
-  // 查找创建 fixed 包含块的祖先元素（transform/filter/perspective/will-change/contain/backdrop-filter）
-  CustomSelect.prototype._findFixedContainingBlock = function() {
-    var el = this.container.parentNode;
-    while (el && el !== document.body && el.nodeType === 1) {
-      var style = window.getComputedStyle(el);
-      if (style) {
-        var hasTransform = style.transform && style.transform !== 'none';
-        var hasFilter = style.filter && style.filter !== 'none';
-        var hasPersp = style.perspective && style.perspective !== 'none';
-        var hasBackdrop = style.backdropFilter && style.backdropFilter !== 'none';
-        var hasWillChange = style.willChange && /transform|filter|perspective/.test(style.willChange);
-        var hasContain = style.contain && /layout|paint|strict|content/.test(style.contain);
-        if (hasTransform || hasFilter || hasPersp || hasBackdrop || hasWillChange || hasContain) {
-          return el;
-        }
-      }
-      el = el.parentNode;
-    }
-    return null;
-  };
-
   CustomSelect.prototype.close = function() {
     if (!this.isOpen) return;
     this.isOpen = false;
     this.container.classList.remove('open');
+    if (this.dropdown) {
+      this.dropdown.classList.remove('open');
+    }
     this.trigger.setAttribute('aria-expanded', 'false');
     this.focusedIndex = -1;
+    // 面板送回容器内，保持 DOM 结构完整（容器被移除时面板随之回收，不留孤儿节点）
+    if (this.dropdown && this.dropdown.parentNode !== this.container) {
+      this.container.appendChild(this.dropdown);
+    }
   };
 
   CustomSelect.prototype.toggle = function() {
@@ -432,6 +436,10 @@ export const CUSTOM_SELECT_SCRIPT = `
       document.removeEventListener('click', this._documentClickHandler);
       this._documentClickHandler = null;
     }
+    if (this._documentKeyHandler) {
+      document.removeEventListener('keydown', this._documentKeyHandler);
+      this._documentKeyHandler = null;
+    }
     if (this._windowResizeHandler) {
       window.removeEventListener('resize', this._windowResizeHandler);
       this._windowResizeHandler = null;
@@ -440,7 +448,8 @@ export const CUSTOM_SELECT_SCRIPT = `
       window.removeEventListener('scroll', this._windowScrollHandler, true);
       this._windowScrollHandler = null;
     }
-    // 清理 DOM
+    // 清理 DOM（下拉面板可能仍 portal 在 body 下，需先归还再统一清空）
+    this.close();
     this.container.innerHTML = '';
     this.container.className = 'custom-select';
     // 清理引用
