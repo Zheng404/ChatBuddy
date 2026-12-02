@@ -6,6 +6,8 @@ The format is based on Keep a Changelog, but kept intentionally simple for this 
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-02
+
 ### English
 
 #### Added
@@ -88,6 +90,8 @@ The format is based on Keep a Changelog, but kept intentionally simple for this 
 - OCR fallback race: OCR requests captured the previous generation's abort controller (stale/aborted signal could silently drop pasted images, and stop had no effect during OCR). Generation state and AbortController are now initialized before the OCR fallback.
 - Persist retry was undermined: `settingsStore.persist()` swallowed write errors so `executeWithRetry` never fired. It now throws on write failure (keeping the dirty flag), and `ChatStorage.flush()` propagates failures so the retry path actually works.
 - 9 stale extension command tests broke after the modal refactor (they stubbed `vscode.window.*` while commands use `vscodeServices.modal.*`); tests updated to the new modal API.
+- Settings center changelog tab was blank in packaged installs: `.vscodeignore` excluded `CHANGELOG.md` from the VSIX; it is now re-included.
+- Custom select dropdown could appear detached from its trigger (or off-screen) inside modals: the modal card's permanent `transform: scale(1)` hijacked the `position: fixed` containing block, so available space was measured against the card instead of the viewport. The dropdown is now portaled to `document.body` while open (viewport-relative positioning, clamped-height measurement, Escape/outside-click close, orphan-free cleanup), and the open state moved to a self class (`.custom-select-dropdown.open`) since the portaled panel no longer matches descendant selectors.
 
 #### Performance
 
@@ -179,6 +183,8 @@ The format is based on Keep a Changelog, but kept intentionally simple for this 
 - 修复 OCR 降级竞态：OCR 请求持有上一代生成的中止控制器（过期/已中止信号可能静默丢弃粘贴的图片，且 OCR 期间无法响应停止）。生成态与 AbortController 现在在 OCR 降级之前初始化。
 - 修复持久化重试被架空：`settingsStore.persist()` 内部吞掉写错误导致 `executeWithRetry` 从不触发。现在写失败时抛出错误（保留 dirty），且 `ChatStorage.flush()` 把失败传播给调用方，重试路径真正生效。
 - 修复 9 个 Modal 重构后的过时扩展命令测试（测试仍在 stub `vscode.window.*`，而命令已改用 `vscodeServices.modal.*`）；测试已更新为新的 modal API。
+- 修复打包安装后设置中心更新日志页空白的问题：`.vscodeignore` 把 `CHANGELOG.md` 排除在 VSIX 之外，现已重新包含。
+- 修复弹窗内自定义下拉面板脱离触发器（甚至飞出屏幕）的问题：弹窗卡片持久的 `transform: scale(1)` 劫持了 `position: fixed` 包含块，可用空间按卡片而非视口计算。现在打开时把下拉面板 portal 到 `document.body`（视口坐标定位、先截断再实测高度、Escape/点外部关闭、无孤儿节点清理），打开态改用面板自身类名（`.custom-select-dropdown.open`），因为 portal 后的后代选择器不再匹配。
 
 #### 性能
 

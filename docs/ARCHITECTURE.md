@@ -318,6 +318,11 @@ ChatController
 
 设置中心与 Extension Host 通过 `postMessage` 双向通信。
 
+设置中心、助手编辑器与聊天面板共享两套自定义表单组件（单一数据源，样式经 `webviewBaseTheme.ts` 注入所有 WebView）：
+
+- **`customSelectScript.ts` / `customSelectCss.ts`**：自定义下拉选择（搜索过滤、键盘导航、空间不足自动向上展开）。下拉面板打开时 portal 到 `document.body`，以视口坐标定位，避免弹窗卡片 `transform` 祖先劫持 `position: fixed` 包含块导致的错位。
+- **`customToggleScript.ts` / `customToggleCss.ts`**：自定义开关。
+
 ### 助手编辑器
 
 **`AssistantEditorPanelController`** (`assistantEditorPanel.ts`)

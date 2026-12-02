@@ -71,10 +71,14 @@ src/
 │   ├── mcpUtils.ts           # MCP 工具函数
 │   ├── modelCatalog.ts       # 模型目录
 │   ├── modelCapability*.ts   # 模型能力推断
+│   ├── customSelectCss.ts    # 自定义下拉选择组件样式（portal 到 body 的视口定位）
+│   ├── customSelectScript.ts # 自定义下拉选择组件脚本（搜索、键盘导航、向上/向下展开）
+│   ├── customToggleCss.ts    # 自定义开关组件样式
+│   ├── customToggleScript.ts # 自定义开关组件脚本
 │   ├── webview*.ts           # WebView 渲染（8+ 文件 + CSS 模块 + webviewPureScripts 纯函数脚本）
 │   ├── settingsCenter*.ts    # 设置中心
 │   ├── settingsCenterJs/     # 设置中心前端 JS（21 个根目录条目，含 eventListeners/ 子目录，共 29 个 TS 文件）
-│   ├── compassStorage/       # Compass 存储层（9 文件）
+│   ├── compassStorage/       # Compass 存储层（8 文件，原子写入 + 跨进程文件锁）
 │   ├── i18n/                 # 国际化（3 文件）
 │   ├── utils/                # 工具函数（14 文件）
 │   ├── sidebarViewBase.ts    # 侧边栏 WebviewView 抽象基类（ready 握手/状态推送）
